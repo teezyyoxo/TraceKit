@@ -35,6 +35,7 @@ means unknown/none.
     "traces_available": true  // BoardModel.topology_available
   },
   "layers": ["TOP", "BOTTOM"],   // render layers known so far (indices stable)
+  "outline": [[[x, y], ...], ...], // optional board perimeter paths in world coordinates
   "nets": ["GND", "+3V3", "..."],
   "components": [
     {
@@ -57,6 +58,8 @@ means unknown/none.
   ]
 }
 ```
+
+Each board outline entry is a polyline with at least two points. A closed contour repeats its first point at the end. Separated edges can be rendered without filling a contour.
 
 **Pin coordinates are absolute** — the exporter bakes in the component
 position/rotation/mirror transform exactly the way `viewer.py` does for
@@ -139,10 +142,10 @@ Android.openFolderPicker() // SAF tree picker for folder-shaped boards
                            // members to cache and parses the directory
 Android.loadTraces()       // async; shell later calls bv.onTraces(...)
 Android.openKeyManager()   // launches KeyManagerActivity (per-format key screen)
-Android.log(msg)           // logcat passthrough (tag "BoardviewJS")
+Android.log(msg)           // logcat on Android; local WebKit console on iOS
 Android.appInfo()          // SYNC, returns a JSON string for the About page:
-                           // {"version","build","platform","os"} (iOS bakes
-                           // it in at document start)
+                           // {"version","build","platform","os"} with optional
+                           // "name" and "repoURL" for shell-specific branding.
 Android.openUrl(url)       // open in the system browser; the shells only
                            // accept https URLs under the project repo
 Android.openLicenses()     // native third-party licenses screen

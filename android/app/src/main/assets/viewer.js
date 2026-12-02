@@ -15,28 +15,68 @@
   /* ------------------------------------------------------------------ *
    *  Palette (matches viewer.py)
    * ------------------------------------------------------------------ */
-  var BG             = "#0d1024";
-  var BOARD_FILL     = "#11142e";
-  var BOARD_EDGE     = "#232a4e";
-  var TOP_COLOR      = "#5b8fff";
-  var BOTTOM_COLOR   = "#ff6b5b";
-  var GHOST_OUTLINE  = "#2a3052";
-  var SELECTED_OUTLINE = "#22ddee";
-  var PIN_COLOR      = "#ffff88";
-  var SELECTED_PIN_COLOR = "#ff3399";
-  var SELECTED_PIN_RING  = "#ffffff";
-  var HIGHLIGHT      = "#ffe45b";   // highlighted net pins
-  var TRACE_HIGHLIGHT = "#ffff66";  // highlighted net segments
-  var VIA_COLOR      = "#00ccff";
-  var LABEL_TOP      = "#9fb6ff";
-  var LABEL_BOTTOM   = "#ffaa9f";
-  var LABEL_SELECTED = "#aaffff";
-
-  // (bright, dim) per layer name; inner layers cycle through INNER_PALETTE.
-  var LAYER_COLORS = {
-    "TOP":    ["#5b8fff", "#1c2c50"],
-    "BOTTOM": ["#ff6b5b", "#3a1c14"]
+  var BG, BOARD_FILL, BOARD_EDGE, TOP_COLOR, BOTTOM_COLOR, GHOST_OUTLINE;
+  var SELECTED_OUTLINE, PIN_COLOR, SELECTED_PIN_COLOR, SELECTED_PIN_RING;
+  var HIGHLIGHT, TRACE_HIGHLIGHT, VIA_COLOR, LABEL_TOP, LABEL_BOTTOM, LABEL_SELECTED, CANVAS_HINT;
+  var LAYER_COLORS, PIN_LABEL_BG, PIN_LABEL_FG;
+  var colorComponents = false;
+  var componentTypes = {
+    capacitor: { label: "Capacitor" }, resistor: { label: "Resistor" },
+    inductor: { label: "Inductor" }, diode: { label: "Diode" },
+    transistor: { label: "Transistor" }, ic: { label: "Integrated circuit" },
+    connector: { label: "Connector" }, fuse: { label: "Fuse" }
   };
+  var componentPrefixes = {
+    C: "capacitor", PC: "capacitor", R: "resistor", PR: "resistor",
+    L: "inductor", PL: "inductor", D: "diode", PD: "diode", LED: "diode",
+    Q: "transistor", PQ: "transistor", U: "ic", PU: "ic", IC: "ic",
+    J: "connector", CN: "connector", CON: "connector", F: "fuse", PF: "fuse"
+  };
+
+  function categoryForRef(ref) {
+    var match = /^([A-Z]+)[0-9]/i.exec(ref);
+    return match ? componentTypes[componentPrefixes[match[1].toUpperCase()]] || null : null;
+  }
+
+  function applyBoardPalette(name) {
+    if (["classic", "workbench", "paper"].indexOf(name) < 0) return;
+    var root = document.documentElement;
+    root.dataset.boardPalette = name;
+    var colors = getComputedStyle(root);
+    function color(variable) { return colors.getPropertyValue(variable).trim(); }
+    BG = color("--bg");
+    BOARD_FILL = color("--board-fill");
+    BOARD_EDGE = color("--board-edge");
+    TOP_COLOR = color("--top");
+    BOTTOM_COLOR = color("--bottom");
+    GHOST_OUTLINE = color("--ghost");
+    SELECTED_OUTLINE = color("--board-accent");
+    PIN_COLOR = color("--pin");
+    PIN_LABEL_BG = color("--pin-label-bg");
+    PIN_LABEL_FG = color("--pin-label-fg");
+    SELECTED_PIN_COLOR = color("--selection-pin");
+    SELECTED_PIN_RING = color("--pin-ring");
+    HIGHLIGHT = color("--board-highlight");
+    TRACE_HIGHLIGHT = color("--trace-highlight");
+    VIA_COLOR = color("--via");
+    LABEL_TOP = color("--label-top");
+    LABEL_BOTTOM = color("--label-bottom");
+    LABEL_SELECTED = color("--label-selected");
+    CANVAS_HINT = color("--canvas-hint");
+    LAYER_COLORS = {
+      "TOP": [TOP_COLOR, color("--top-dim")],
+      "BOTTOM": [BOTTOM_COLOR, color("--bottom-dim")]
+    };
+    Object.keys(componentTypes).forEach(function (key) {
+      componentTypes[key].color = color("--component-" + key);
+    });
+    rebuildLayerColors();
+    raster.valid = false;
+    needRaster = true;
+    scheduleRender();
+  }
+
+  // Inner layers cycle through the same trace colors in each theme.
   var INNER_PALETTE = [
     ["#5bff8f", "#1c5025"],   // green
     ["#bf5bff", "#350c4d"],   // purple
@@ -72,6 +112,10 @@
   var btnOpen   = document.getElementById("bv-btn-open");
   var btnOpenDir = document.getElementById("bv-btn-opendir");
   var btnLayer  = document.getElementById("bv-btn-layer");
+  var btnFlip = document.getElementById("bv-flip");
+  var flipSide = document.getElementById("bv-flip-side");
+  var pinLabelsButton = document.getElementById("bv-pin-labels");
+  var dockControl = document.getElementById("bv-panel-dock");
   var btnTraces = document.getElementById("bv-btn-traces");
   var btnFit    = document.getElementById("bv-btn-fit");
   var btnKeys   = document.getElementById("bv-btn-keys");
@@ -169,10 +213,11 @@
   // under the viewport centre fixed: reflect tx about the centre in base
   // space. The centre is the rotation pivot, so no rotation maths needed.
   function reorient(mutate) {
-    var cx = cssW / 2;
-    var wx = board ? worldX(cx) : 0;
+    var center = boardCenter();
+    var point = screenToBase(center.x, center.y);
+    var wx = board ? worldX(point.x) : 0;
     mutate();
-    if (board) view.tx = cx - wx * kxNow();
+    if (board) view.tx = point.x - wx * kxNow();
     // A finger may be holding/dragging the canvas while another taps the
     // button: re-anchor the live gesture so its next move continues from
     // the reflected tx instead of the pre-mirror one (which would fling the
@@ -226,6 +271,10 @@
   }
 
   function fitInsets() {
+    if (boardViewport) {
+      return { t: boardViewport.top + 10, r: cssW - boardViewport.right + 12,
+               b: cssH - boardViewport.bottom + 34, l: boardViewport.left + 12 };
+    }
     var top = (elToolbar ? elToolbar.offsetHeight : 56) + 10;
     return { t: top, r: 12, b: 34, l: 12 };
   }
@@ -261,8 +310,8 @@
 
   function centerOn(wx, wy, k) {
     if (k) view.k = clampK(k);
-    var scy = elPanel.classList.contains("open") ? cssH * 0.38 : cssH * 0.5;
-    placeWorldAt(wx, wy, cssW / 2, scy);
+    var center = boardCenter();
+    placeWorldAt(wx, wy, center.x, center.y);
     needRaster = true;
     scheduleRender();
   }
@@ -347,6 +396,7 @@
     var k = 0, nTop = 0, nBottom = 0;
     for (i = 0; i < comps.length; i++) {
       var cc = comps[i];
+      cc.category = workspace ? categoryForRef(cc.ref) : null;
       if (cc.layer === 0) nTop++;
       else if (cc.layer === 1) nBottom++;
       var pp = cc.pins || [];
@@ -396,6 +446,7 @@
       nets: nets,
       comps: comps,
       bbox: bb,
+      outline: (obj.outline || []).filter(function (path) { return path.length >= 2; }),
       nPins: nPins, nTop: nTop, nBottom: nBottom,
       upm: (meta.units_per_mm > 0) ? meta.units_per_mm : 0,
       pinX: pinX, pinY: pinY, pinNet: pinNet, pinComp: pinComp,
@@ -492,6 +543,10 @@
    *  window.bv — the contract API (§3)
    * ------------------------------------------------------------------ */
   window.bv = {
+    setAppearance: setAppearance,
+    setWorkspaceBoard: setWorkspaceBoard,
+    showBoardNote: showBoardNote,
+    startTour: startTour,
     onBoard: function (json) {
       var obj = parseMaybe(json);
       if (!obj) return;
@@ -509,11 +564,14 @@
       showTraces = false;
       hlNet = -1;
       sel = null;
-      layerIdx = -1;
+      layerIdx = workspace ? 0 : -1;
       userMirror = false;
       measPts = [];            // world coords of the old board; mode stays
       hostStatus = "";
-      view.rot = 0;
+      endTour();
+      var bounds = board.bbox;
+      view.rot = workspace && board.meta.format === "brd" &&
+        bounds[3] - bounds[1] > bounds[2] - bounds[0] ? Math.PI / 2 : 0;
       lastPanel = null;
       closePanel();
       updateChip();
@@ -631,6 +689,49 @@
   /* ------------------------------------------------------------------ *
    *  Canvas sizing
    * ------------------------------------------------------------------ */
+  var boardViewport;
+
+  function boardCenter() {
+    if (boardViewport) {
+      return { x: (boardViewport.left + boardViewport.right) / 2,
+               y: (boardViewport.top + boardViewport.bottom) / 2 };
+    }
+    return { x: cssW / 2, y: elPanel.classList.contains("open") ? cssH * 0.38 : cssH * 0.5 };
+  }
+
+  function boardCenterInWorld() {
+    var center = boardCenter();
+    var point = screenToBase(center.x, center.y);
+    return { x: worldX(point.x), y: worldY(point.y) };
+  }
+
+  function syncBoardViewport(anchor) {
+    if (!workspace) return;
+    var root = document.documentElement;
+    var next = { left: 0, right: cssW, top: toolbarBottom(), bottom: cssH };
+    if (elPanel.classList.contains("open")) {
+      var dock = elPanel.dataset.dock;
+      if (elPanel.offsetWidth < cssW && dock === "left") next.left = elPanel.offsetWidth;
+      else if (elPanel.offsetWidth < cssW && dock === "right") next.right -= elPanel.offsetWidth;
+      else next.bottom = Math.max(next.top, cssH - elPanel.offsetHeight);
+    }
+    var last = boardViewport;
+    if (last && next.left === last.left && next.right === last.right &&
+        next.top === last.top && next.bottom === last.bottom) return;
+    if (!anchor && board && last) anchor = boardCenterInWorld();
+    boardViewport = next;
+    root.style.setProperty("--board-left", next.left + "px");
+    root.style.setProperty("--board-right", (cssW - next.right) + "px");
+    root.style.setProperty("--board-bottom", (cssH - next.bottom) + "px");
+    if (anchor) {
+      var center = boardCenter();
+      placeWorldAt(anchor.x, anchor.y, center.x, center.y);
+    }
+    if (board && sel) keepSelectionVisible();
+    needRaster = true;
+    scheduleRender();
+  }
+
   function resizeCanvas() {
     var nextDpr = Math.max(1, window.devicePixelRatio || 1);
     var nextCssW = window.innerWidth, nextCssH = window.innerHeight;
@@ -638,6 +739,7 @@
     var h = Math.max(1, Math.round(nextCssH * nextDpr));
     if (nextDpr === dpr && nextCssW === cssW && nextCssH === cssH &&
         canvas.width === w && canvas.height === h) return;
+    var anchor = workspace && board ? boardCenterInWorld() : null;
     dpr = nextDpr;
     cssW = nextCssW;
     cssH = nextCssH;
@@ -645,13 +747,67 @@
       canvas.width = w;
       canvas.height = h;
     }
-    // expose the (now two-row) toolbar height so chip/toast/errlog sit below it
-    if (elToolbar) {
-      document.documentElement.style.setProperty(
-        "--bar-h", elToolbar.offsetHeight + "px");
-    }
+    syncToolbarBounds();
+    syncBoardViewport(anchor);
     needRaster = true;
     scheduleRender();
+  }
+
+  function syncToolbarBounds() {
+    document.documentElement.style.setProperty("--bar-h", toolbarBottom() + "px");
+  }
+
+  function toolbarBottom() { return Math.ceil(elToolbar.getBoundingClientRect().bottom); }
+
+  // Opening the schematic changes the board viewport. Keep the inspected
+  // pad (or the middle of the part) in view without resetting the zoom.
+  function keepSelectionVisible() {
+    var component = board.comps[sel.ci];
+    var pin = component.pins[sel.pin];
+    var bb = component.bbox;
+    var wx = pin ? pin.x : (bb[0] + bb[2]) / 2;
+    var wy = pin ? pin.y : (bb[1] + bb[3]) / 2;
+    var point = rotAboutCenter(wx * kxNow() + view.tx, -wy * view.k + view.ty, view.rot);
+    var margin = Math.min(48, (boardViewport.right - boardViewport.left) / 4);
+    var floor = Math.max(boardViewport.top, boardViewport.bottom - 24);
+    var top = Math.min(floor, boardViewport.top + 32);
+    var x = Math.max(boardViewport.left + margin, Math.min(point.x, boardViewport.right - margin));
+    var y = Math.max(top, Math.min(point.y, floor));
+    if (x !== point.x || y !== point.y) placeWorldAt(wx, wy, x, y);
+  }
+
+  function drawBoardSubstrate(g, k, kx, tx, ty) {
+    g.fillStyle = BOARD_FILL;
+    g.strokeStyle = BOARD_EDGE;
+    g.lineWidth = 1.5;
+    if (!board.outline.length) {
+      var bb = board.bbox;
+      var bx = bb[0] * kx + tx, by = -bb[3] * k + ty;
+      var bw = (bb[2] - bb[0]) * kx, bh = (bb[3] - bb[1]) * k;
+      g.fillRect(bx, by, bw, bh);
+      g.strokeRect(bx, by, bw, bh);
+      return;
+    }
+    function tracePaths(closed) {
+      g.beginPath();
+      board.outline.forEach(function (points) {
+        var first = points[0], last = points[points.length - 1];
+        var isClosed = points.length >= 4 && first[0] === last[0] && first[1] === last[1];
+        if (isClosed !== closed) return;
+        g.moveTo(first[0] * kx + tx, -first[1] * k + ty);
+        for (var i = 1; i < points.length; i++) {
+          g.lineTo(points[i][0] * kx + tx, -points[i][1] * k + ty);
+        }
+        if (closed) g.closePath();
+      });
+    }
+    g.lineJoin = "round";
+    tracePaths(true);
+    g.fill("evenodd");
+    g.stroke();
+    tracePaths(false);
+    g.stroke();
+    g.lineJoin = "miter";
   }
 
   /* ------------------------------------------------------------------ *
@@ -697,16 +853,7 @@
     var k = view.k, kx = kxNow(), tx = view.tx, ty = view.ty;
     var L = -marginX, T = -marginY, R = cssW + marginX, B = cssH + marginY;
 
-    // --- board substrate ---
-    var bb = board.bbox;
-    var bx = bb[0] * kx + tx, by = -bb[3] * k + ty;
-    var bw = (bb[2] - bb[0]) * kx, bh = (bb[3] - bb[1]) * k;
-    if (bw < 0) { bx += bw; bw = -bw; }
-    g.fillStyle = BOARD_FILL;
-    g.fillRect(bx, by, bw, bh);
-    g.strokeStyle = BOARD_EDGE;
-    g.lineWidth = 1;
-    g.strokeRect(bx, by, bw, bh);
+    drawBoardSubstrate(g, k, kx, tx, ty);
 
     var dimming = (hlNet >= 0);
 
@@ -748,7 +895,7 @@
         g.stroke();
       }
       g.globalAlpha = 1;
-      // highlighted net segments: bright, on every layer, drawn above
+      // The net's other-side members stay available in the inspector.
       var hlIdx = dimming && t.segmentsByNet ? t.segmentsByNet[hlNet] : null;
       if (hlIdx && hlIdx.length) {
         g.strokeStyle = TRACE_HIGHLIGHT;
@@ -756,6 +903,7 @@
         var hw = 0, anyHl = false;
         for (q = 0; q < hlIdx.length; q++) {
           s = hlIdx[q];
+          if (workspace && t.layer[s] !== layerIdx) continue;
           ax = t.x1[s] * kx + tx; ay = -t.y1[s] * k + ty;
           bx2 = t.x2[s] * kx + tx; by2 = -t.y2[s] * k + ty;
           if ((ax < L && bx2 < L) || (ax > R && bx2 > R) ||
@@ -817,6 +965,7 @@
         if (r > 8) r = 8;
         ghost = (layerIdx >= 0 && c.layer !== layerIdx);
       }
+      if (workspace && ghost) continue;
       if (dimming && pn[i] === hlNet) continue;    // bright pass below
       var sx = px[i] * kx + tx, sy = -py[i] * k + ty;
       if (sx < L || sx > R || sy < T || sy > B) continue;
@@ -840,6 +989,7 @@
       for (var hi = 0; hlPins && hi < hlPins.length; hi++) {
         i = hlPins[hi];
         ci = pcArr[i];
+        if (workspace && comps[ci].layer !== layerIdx) continue;
         if (ci !== lastComp) {
           lastComp = ci;
           r = comps[ci].pitch * 0.3 * k;
@@ -891,7 +1041,7 @@
 
     if (!board) {
       if (homeShown) return;          // the recent list carries the hint
-      ctx.fillStyle = "#3a4170";
+      ctx.fillStyle = CANVAS_HINT;
       ctx.font = "16px sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -903,6 +1053,13 @@
 
     // All board content rotates about the viewport centre; the background
     // above stays upright so the corners letterbox cleanly.
+    ctx.save();
+    if (boardViewport) {
+      ctx.beginPath();
+      ctx.rect(boardViewport.left, boardViewport.top, boardViewport.right - boardViewport.left,
+               boardViewport.bottom - boardViewport.top);
+      ctx.clip();
+    }
     ctx.save();
     if (view.rot) {
       var rcx = cssW / 2, rcy = cssH / 2;
@@ -928,6 +1085,9 @@
     // Upright overlay: computed in final screen space so the distance
     // label never turns with the board.
     drawMeasure();
+    if (showPinLabels) drawPinLabels();
+    ctx.restore();
+    reportMarkupViewport();
   }
 
   /* ------------------------------------------------------------------ *
@@ -939,6 +1099,58 @@
   // World -> final screen (CSS px) under the live view, rotation included.
   function worldToScreen(wx, wy) {
     return rotAboutCenter(wx * kxNow() + view.tx, -wy * view.k + view.ty, view.rot);
+  }
+
+  function drawPinLabels() {
+    var rect = boardViewport;
+    if (!rect) return;
+    var occupied = new Set();
+    var budget = 180;
+    ctx.font = "600 12px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    function label(comp, pin) {
+      var point = worldToScreen(pin.x, pin.y);
+      if (point.x < rect.left || point.x >= rect.right ||
+          point.y < rect.top || point.y >= rect.bottom) return;
+      var name = String(pin.name);
+      var width = Math.ceil(ctx.measureText(name).width) + 8;
+      var x = Math.floor(point.x - width / 2);
+      if (x < rect.left || x + width > rect.right) return;
+      var offset = Math.min(9, Math.max(2, comp.pitch * 0.27 * view.k)) + 3;
+      var positions = [point.y + offset, point.y - offset - 16];
+      for (var i = 0; i < positions.length; i++) {
+        var y = Math.floor(positions[i]);
+        if (y < rect.top || y + 16 > rect.bottom) continue;
+        var cells = [];
+        for (var col = Math.floor(x / 8); col <= Math.floor((x + width) / 8); col++) {
+          for (var row = Math.floor(y / 8); row <= Math.floor((y + 16) / 8); row++) {
+            cells.push(col + ":" + row);
+          }
+        }
+        if (cells.some(function (cell) { return occupied.has(cell); })) continue;
+        cells.forEach(function (cell) { occupied.add(cell); });
+        ctx.fillStyle = PIN_LABEL_BG;
+        ctx.fillRect(x, y, width, 16);
+        ctx.fillStyle = PIN_LABEL_FG;
+        ctx.fillText(name, x + width / 2, y + 8);
+        budget--;
+        break;
+      }
+    }
+
+    var selected = sel && board.comps[sel.ci];
+    var selectedPin = selected && selected.pins[sel.pin];
+    if (selectedPin && selectedPin.name != null) label(selected, selectedPin);
+    for (var ci = 0; ci < board.comps.length && budget; ci++) {
+      var comp = board.comps[ci];
+      if (comp.layer !== layerIdx || comp.pitch * view.k < 26) continue;
+      for (var pi = 0; pi < comp.pins.length && budget; pi++) {
+        var pin = comp.pins[pi];
+        if (pin !== selectedPin && pin.name != null) label(comp, pin);
+      }
+    }
   }
 
   function measDistance() {
@@ -1132,6 +1344,7 @@
 
     for (i = 0; i < n; i++) {
       c = comps[i];
+      if (workspace && c.layer !== layerIdx) continue;
       compRect(c.bbox, k, kx, tx, ty, rc);
       x = rc.x; y = rc.y; w = rc.w; h = rc.h;
       if (x > R || y > B || x + w < L || y + h < T) continue;
@@ -1141,8 +1354,9 @@
       var alpha = ghost ? GHOST_ALPHA : 1;
       if (dimming) alpha *= DIM_ALPHA;
       g.globalAlpha = alpha;
+      var category = !ghost && colorComponents ? c.category : null;
       g.strokeStyle = ghost ? GHOST_OUTLINE
-                     : (c.layer === 1 ? BOTTOM_COLOR : TOP_COLOR);
+                     : category ? category.color : (c.layer === 1 ? BOTTOM_COLOR : TOP_COLOR);
       var ol = c.outline;
       if (ol && ol.length > 2 && sizePx > 6) {
         g.beginPath();
@@ -1165,7 +1379,7 @@
           g.font = "bold " + fs + "px Consolas, monospace";
           lastFont = fs;
         }
-        g.fillStyle = (c.layer === 1 ? LABEL_BOTTOM : LABEL_TOP);
+        g.fillStyle = category ? category.color : (c.layer === 1 ? LABEL_BOTTOM : LABEL_TOP);
         g.fillText(c.ref, x + w / 2, y + h / 2);
       }
     }
@@ -1245,7 +1459,7 @@
     var b = screenToBase(sx, sy);
     var wx = worldX(b.x), wy = worldY(b.y);
     if (layerIdx === 0 || layerIdx === 1) {
-      return hitTestWorld(wx, wy, layerIdx) || hitTestWorld(wx, wy, -1);
+      return hitTestWorld(wx, wy, layerIdx) || (!workspace && hitTestWorld(wx, wy, -1));
     }
     return hitTestWorld(wx, wy, -1);
   }
@@ -1287,7 +1501,9 @@
       var pci = board.pinComp[bestPin];
       var pc = board.comps[pci];
       // pins win only when their spacing is resolvable on screen
-      if (pc.pitch * view.k >= PIN_RESOLVE_PX) {
+      var distance = Math.hypot(board.pinX[bestPin] - wx, board.pinY[bestPin] - wy) * view.k;
+      var padHit = workspace && distance <= Math.min(TAP_RADIUS_CSS, Math.max(1, pc.pitch * view.k * 0.43));
+      if (pc.pitch * view.k >= PIN_RESOLVE_PX || padHit) {
         return { ci: pci, pin: bestPin - pc.pinStart };
       }
     }
@@ -1318,7 +1534,7 @@
     }
     if (bestCi >= 0) {
       var pin = -1;
-      if (bestPin >= 0 && board.pinComp[bestPin] === bestCi) {
+      if (!workspace && bestPin >= 0 && board.pinComp[bestPin] === bestCi) {
         pin = bestPin - comps[bestCi].pinStart;
       }
       return { ci: bestCi, pin: pin };
@@ -1347,32 +1563,38 @@
   // Canvas taps pass "net" for a pin hit and "pins" for a body hit; Net-tab
   // row taps pass "net" so the Net list stays visible while jumping between
   // members; search and the dev hook pass "pins".
+  function describeComponent(c) {
+    var layer = board.layers[c.layer] || ("L" + c.layer);
+    var category = colorComponents && c.category ? c.category.label + "  ·  " : "";
+    return category + c.pinCount + " pin" + (c.pinCount === 1 ? "" : "s") +
+      "  ·  " + layer + (c.rotation ? "  ·  " + c.rotation + "°" : "");
+  }
+
   function selectComp(ci, pin, center, tab) {
     sel = { ci: ci, pin: (pin == null ? -1 : pin) };
     var c = board.comps[ci];
+    if (workspace && c.layer !== layerIdx) reorient(function () { layerIdx = c.layer; });
     elPanelRef.textContent = c.ref;
-    var lay = board.layers[c.layer] || ("L" + c.layer);
-    elPanelMeta.textContent = c.pinCount + " pin" + (c.pinCount === 1 ? "" : "s") +
-      "  ·  " + lay +
-      (c.rotation ? "  ·  " + c.rotation + "°" : "");
+    elPanelMeta.textContent = describeComponent(c);
     setPartInfo(c.props);
     lastPanel = { kind: "comp", ci: ci, pin: sel.pin };
     var pinNet = (sel.pin >= 0) ? board.pinNet[c.pinStart + sel.pin] : -1;
+    var selectedPin = c.pins[sel.pin];
+    var pinName = selectedPin ? String(selectedPin.name == null ? sel.pin + 1 : selectedPin.name) : null;
     var wantNet = (tab === "net" && pinNet >= 0);
-    if (wantNet) {
+    if (workspace || wantNet) {
       // The panel is rebuilt once below with the new highlight state.
-      setHighlight(pinNet, false);
+      setHighlight(wantNet ? pinNet : -1, false);
+    }
+    if (workspace && pinName) {
+      elPanelMeta.textContent = "Pin " + pinName +
+        " · " + (netName(pinNet) || "Unconnected") + " · " + board.layers[c.layer];
     }
     buildPinRows(c);
     buildNetTab(hlNet);
     showTab(wantNet ? "net" : "pins");
-    if (wantNet && elPanelNet) {
-      var selRow = elPanelNet.querySelector(".bv-netrow.sel");
-      if (selRow && selRow.scrollIntoView) {
-        try { selRow.scrollIntoView({ block: "nearest" }); } catch (e) { /* ok */ }
-      }
-    }
-    openPanel(!center);
+    openPanel(!workspace && !center);
+    if (wantNet) revealSelectedNetRow();
     if (center) {
       var bb = c.bbox;
       var maxDim = Math.max(bb[2] - bb[0], bb[3] - bb[1], board.pitch * 2);
@@ -1385,11 +1607,22 @@
       }
     }
     scheduleRender();
+    if (wantNet) notifySelection("net", netName(pinNet), c.ref, pinName);
+    else notifySelection("component", c.ref);
   }
 
   function buildPinRows(c) {
     elPanelPins.textContent = "";
     var frag = document.createDocumentFragment();
+    var heading = document.createElement("div");
+    heading.className = "bv-pinrow bv-pincolumns";
+    ["Pin", "Net"].forEach(function (label, index) {
+      var column = document.createElement("span");
+      column.className = index ? "bv-pinnet" : "bv-pinname";
+      column.textContent = label;
+      heading.appendChild(column);
+    });
+    frag.appendChild(heading);
     var nRows = Math.min(c.pinCount, MAX_PIN_ROWS);
     for (var i = 0; i < nRows; i++) {
       var pi = c.pinStart + i;
@@ -1524,15 +1757,30 @@
     var frag = document.createDocumentFragment();
     var head = document.createElement("div");
     head.className = "bv-nethead";
+    var summary = document.createElement("div");
+    summary.className = "bv-netsummary";
     var hn = document.createElement("span");
     hn.className = "bv-netheadname";
-    hn.textContent = netName(net) || ("net " + net);
+    hn.textContent = "Net " + (netName(net) || String(net));
     var hm = document.createElement("span");
     hm.className = "bv-netheadmeta";
-    hm.textContent = members.length + " pin" + (members.length === 1 ? "" : "s") +
-      "  ·  " + nParts + " part" + (nParts === 1 ? "" : "s") +
-      "  ·  " + nTopPins + " top / " + nBotPins + " bottom";
-    head.appendChild(hn); head.appendChild(hm);
+    hm.textContent = members.length + " connected " + (members.length === 1 ? "pin" : "pins") +
+      " on " + nParts + (nParts === 1 ? " component" : " components") +
+      " · " + nTopPins + " top / " + nBotPins + " bottom";
+    summary.appendChild(hn); summary.appendChild(hm);
+    head.appendChild(summary);
+    var hint = document.createElement("p");
+    hint.className = "bv-nethelp";
+    hint.textContent = "Pins on this net are electrically connected. Tap a row to find that pin.";
+    head.appendChild(hint);
+    var columns = document.createElement("div");
+    columns.className = "bv-netcolumns";
+    ["Component", "Pin", "Board side"].forEach(function (label) {
+      var column = document.createElement("span");
+      column.textContent = label;
+      columns.appendChild(column);
+    });
+    head.appendChild(columns);
     frag.appendChild(head);
     var nRows = Math.min(members.length, MAX_NET_ROWS);
     function netRow(pi) {
@@ -1541,9 +1789,13 @@
       var local = pi - c.pinStart;
       var pname = (c.pins[local] && c.pins[local].name != null)
         ? String(c.pins[local].name) : String(local + 1);
-      var row = document.createElement("div");
+      var row = document.createElement("button");
+      row.type = "button";
       row.className = "bv-netrow";
-      if (sel && sel.ci === ci && sel.pin === local) row.className += " sel";
+      if (sel && sel.ci === ci && sel.pin === local) {
+        row.className += " sel";
+        row.setAttribute("aria-current", "true");
+      }
       row.dataset.ci = ci;
       row.dataset.pin = local;
       var rr = document.createElement("span");
@@ -1554,24 +1806,24 @@
       rp.textContent = pname;
       var rl = document.createElement("span");
       rl.className = "bv-netlayer " + (c.layer === 1 ? "bot" : "top");
-      rl.textContent = c.layer === 1 ? "B" : (c.layer === 0 ? "T" : "?");
-      rl.title = c.layer === 1 ? "BOTTOM" : "TOP";
+      rl.textContent = c.layer === 1 ? "Bottom" : (c.layer === 0 ? "Top" : "Unknown");
+      row.setAttribute("aria-label", c.ref + ", pin " + pname + ", " + rl.textContent + " side");
       row.appendChild(rr); row.appendChild(rp); row.appendChild(rl);
       var dev = c.device ? String(c.device) : "";
-      var shp = c.shape ? String(c.shape) : "";
+      var shp = c.shape && !String(c.shape).startsWith("_") ? String(c.shape) : "";
       if (dev || shp) {
         var sub = document.createElement("span");
         sub.className = "bv-netsub";
         if (dev) {
           var sd = document.createElement("span");
           sd.className = "bv-netdev";
-          sd.textContent = dev;
+          sd.textContent = "Device " + dev;
           sub.appendChild(sd);
         }
         if (shp) {
           var ss = document.createElement("span");
           ss.className = "bv-netshape";
-          ss.textContent = shp;
+          ss.textContent = "Footprint " + shp;
           sub.appendChild(ss);
         }
         row.appendChild(sub);
@@ -1581,7 +1833,7 @@
     function moreRow(count) {
       var more = document.createElement("div");
       more.className = "bv-netrow more";
-      more.textContent = "… " + count + " more";
+      more.textContent = count + " additional pins in this net";
       return more;
     }
     for (i = 0; i < nRows; i++) frag.appendChild(netRow(members[i]));
@@ -1604,6 +1856,17 @@
     elPanelNet.appendChild(frag);
   }
 
+  function revealSelectedNetRow() {
+    var row = elPanelNet.querySelector(".bv-netrow.sel");
+    if (!row) return;
+    var scroller = document.getElementById("bv-panel-body");
+    var area = scroller.getBoundingClientRect();
+    var firstVisible = area.top + elPanelNet.querySelector(".bv-nethead").offsetHeight;
+    var bounds = row.getBoundingClientRect();
+    if (bounds.top < firstVisible) scroller.scrollTop += bounds.top - firstVisible;
+    else if (bounds.bottom > area.bottom) scroller.scrollTop += bounds.bottom - area.bottom;
+  }
+
   if (elTabPins) elTabPins.addEventListener("click", function () { showTab("pins"); });
   if (elTabNet)  elTabNet.addEventListener("click", function () { showTab("net"); });
   if (elTabInfo) elTabInfo.addEventListener("click", function () { showTab("info"); });
@@ -1620,6 +1883,10 @@
     if (!row || row.dataset.pin == null || !sel) return;
     var i = row.dataset.pin | 0;
     var c = board.comps[sel.ci];
+    if (workspace) {
+      selectComp(sel.ci, i, false, "net");
+      return;
+    }
     sel.pin = i;
     var net = board.pinNet[c.pinStart + i];
     if (net >= 0) {
@@ -1649,12 +1916,14 @@
   function openPanel(keepMin) {
     if (!(keepMin && elPanel.classList.contains("open"))) setPanelMin(false);
     elPanel.classList.add("open");
+    syncBoardViewport();
     if (elReopen) elReopen.classList.add("hidden");
   }
 
   function closePanel() {
     elPanel.classList.remove("open");
     elPanel.classList.remove("min");
+    syncBoardViewport();
     updateReopen();
   }
 
@@ -1664,6 +1933,7 @@
       btnPanelMin.title = on ? "Expand" : "Minimize";
       btnPanelMin.setAttribute("aria-label", on ? "Expand panel" : "Minimize panel");
     }
+    syncBoardViewport();
   }
 
   function updateReopen() {
@@ -1723,6 +1993,7 @@
     showTab("net");
     openPanel();
     scheduleRender();
+    notifySelection("net", netName(net));
   }
 
   function setHighlight(net, refreshPanel) {
@@ -1753,8 +2024,13 @@
   function centerNet(net) {
     var minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
     var pinMembers = board.pinsByNet[net];
+    if (workspace && pinMembers && pinMembers.length &&
+        !pinMembers.some(function (pin) { return board.comps[board.pinComp[pin]].layer === layerIdx; })) {
+      reorient(function () { layerIdx = board.comps[board.pinComp[pinMembers[0]]].layer; });
+    }
     for (var mi = 0; pinMembers && mi < pinMembers.length; mi++) {
       var i = pinMembers[mi];
+      if (workspace && board.comps[board.pinComp[i]].layer !== layerIdx) continue;
       var x = board.pinX[i], y = board.pinY[i];
       if (x < minx) minx = x;
       if (y < miny) miny = y;
@@ -1765,6 +2041,7 @@
       var segMembers = traces.segmentsByNet[net];
       for (mi = 0; segMembers && mi < segMembers.length; mi++) {
         i = segMembers[mi];
+        if (workspace && traces.layer[i] !== layerIdx) continue;
         if (traces.x1[i] < minx) minx = traces.x1[i];
         if (traces.y1[i] < miny) miny = traces.y1[i];
         if (traces.x1[i] > maxx) maxx = traces.x1[i];
@@ -1779,8 +2056,10 @@
     var bw = maxx - minx, bh = maxy - miny;
     var k = view.k;
     if (bw > 1e-9 || bh > 1e-9) {
-      k = clampK(Math.min(cssW / Math.max(bw, 1e-9),
-                          cssH / Math.max(bh, 1e-9)) * 0.6);
+      var width = boardViewport ? boardViewport.right - boardViewport.left : cssW;
+      var height = boardViewport ? boardViewport.bottom - boardViewport.top : cssH;
+      k = clampK(Math.min(width / Math.max(bw, 1e-9),
+                          height / Math.max(bh, 1e-9)) * 0.6);
       if (k > view.k && view.k * Math.max(bw, bh) > 80) k = view.k; // already visible
     }
     centerOn((minx + maxx) / 2, (miny + maxy) / 2, k);
@@ -1850,6 +2129,11 @@
       while (dAng < -Math.PI) dAng += 2 * Math.PI;
       if (!gesture.rotOn && Math.abs(dAng) > 0.14) gesture.rotOn = true;
       var rot2 = gesture.rotOn ? gesture.rot0 + dAng : gesture.rot0;
+      if (workspace && snapRotation && gesture.rotOn) {
+        var quarterTurn = Math.PI / 2;
+        rot2 = Math.round(rot2 / quarterTurn) * quarterTurn;
+        if (rot2 !== view.rot) needRaster = true;
+      }
       view.k = k2;
       view.rot = rot2;
       // keep the world point under the centroid fixed under the new transform
@@ -2021,15 +2305,12 @@
   var APP_NAME = "Thermetery Boardview";
   var APP_COPYRIGHT = "Copyright \u00A9 2026 Thermetery Technology LLC";
   var REPO_URL = "https://github.com/Thermetery-Technology-LLC/thermetery-boardview";
-  var ISSUES_NEW_URL = REPO_URL + "/issues/new";
-  var LICENSE_URL = REPO_URL + "/blob/main/LICENSE";
-
   var elAbout = document.getElementById("bv-about");
   var btnAbout = document.getElementById("bv-btn-about");
 
   // The shell supplies the build it is running as a JSON string:
-  // {version, build, platform, os}. The dev harness (no shell) and older
-  // shells without appInfo() just show "dev build".
+  // {version, build, platform, os}, with optional product name and repoURL.
+  // The dev harness and older shells without appInfo() show "dev build".
   function appInfo() {
     var info = null;
     try {
@@ -2040,6 +2321,14 @@
     return info || {};
   }
 
+  var aboutInfo = appInfo();
+  var aboutName = aboutInfo.name || APP_NAME;
+  var aboutRepo = aboutInfo.repoURL || REPO_URL;
+  var ISSUES_NEW_URL = aboutRepo + "/issues/new";
+  var LICENSE_URL = aboutRepo + "/blob/main/LICENSE";
+  document.title = aboutName;
+  if (elAbout) document.getElementById("bv-about-title").textContent = aboutName;
+
   function versionLine(info) {
     if (!info.version) return "dev build";
     var s = "Version " + info.version;
@@ -2049,7 +2338,7 @@
   }
 
   // Links leave the app: through the shell (system browser) when there is
-  // one, else a new tab. The shells only open URLs under REPO_URL.
+  // one, else a new tab. Each shell permits links under its project repo.
   function openExternal(url) {
     if (hasAndroid && typeof window.Android.openUrl === "function") {
       window.Android.openUrl(url);
@@ -2061,10 +2350,9 @@
   // GitHub's new-issue page, pre-filled with what a bug report needs and
   // the reporter cannot easily look up themselves.
   function issueUrl() {
-    var info = appInfo();
     var lines = [
-      "**App:** " + APP_NAME + " " + versionLine(info).replace(/^Version /, ""),
-      "**Device / OS:** " + (info.os || navigator.userAgent),
+      "**App:** " + aboutName + " " + versionLine(aboutInfo).replace(/^Version /, ""),
+      "**Device / OS:** " + (aboutInfo.os || navigator.userAgent),
     ];
     if (board && board.meta && board.meta.format) {
       lines.push("**Board format:** " + board.meta.format);
@@ -2077,7 +2365,7 @@
 
   function openAbout() {
     if (!elAbout) return;
-    document.getElementById("bv-about-version").textContent = versionLine(appInfo());
+    document.getElementById("bv-about-version").textContent = versionLine(aboutInfo);
     document.getElementById("bv-about-copyright").textContent =
       APP_COPYRIGHT + ". Licensed under the GNU LGPL v3.0 or later.";
     elAbout.classList.remove("hidden");
@@ -2098,7 +2386,7 @@
       openExternal(issueUrl());
     });
     document.getElementById("bv-about-repo").addEventListener("click", function () {
-      openExternal(REPO_URL);
+      openExternal(aboutRepo);
     });
     document.getElementById("bv-about-license").addEventListener("click", function () {
       openExternal(LICENSE_URL);
@@ -2120,6 +2408,14 @@
     reorient(function () {
       layerIdx = (layerIdx + 2) % (board.layers.length + 1) - 1;  // -1,0,1,...,n-1,-1
     });
+  });
+
+  btnFlip.addEventListener("click", function () {
+    if (!board) return;
+    sel = null;
+    lastPanel = null;
+    closePanel();
+    reorient(function () { layerIdx = layerIdx === 0 ? 1 : 0; });
   });
 
   if (btnMirror) btnMirror.addEventListener("click", function () {
@@ -2151,6 +2447,12 @@
   });
 
   function updateButtons() {
+    if (workspace) {
+      btnFlip.disabled = !board;
+      var side = layerIdx === 1 ? "Bottom" : "Top";
+      flipSide.textContent = side;
+      btnFlip.setAttribute("aria-label", "Flip board. " + side.toUpperCase() + " side shown");
+    }
     if (layerIdx < 0) {
       btnLayer.textContent = "ALL";
       btnLayer.classList.remove("on");
@@ -2525,7 +2827,11 @@
 
   function updateHome() {
     if (!elHome) return;
-    var show = hasRecent && !board && recentItems.length > 0;
+    var haveRecent = hasRecent && recentItems.length > 0;
+    var show = !board && (haveRecent || !!workspace);
+    elHome.querySelector(".bv-recent-head").classList.toggle("hidden", !haveRecent);
+    document.getElementById("bv-home-hint").textContent = haveRecent
+      ? "Open a board file, or pick a recent one" : "Open a board file to get started";
     if (show !== homeShown) {
       homeShown = show;
       elHome.classList.toggle("hidden", !show);
@@ -2631,9 +2937,270 @@
   }
 
   /* ------------------------------------------------------------------ *
+   *  TraceKit workspace controls (iOS shell)
+   * ------------------------------------------------------------------ */
+  var workspaceBoardID = null;
+  var boardNotes = document.getElementById("bv-board-notes");
+
+  function setWorkspaceBoard(id) {
+    workspaceBoardID = id;
+    boardNotes.disabled = !id || !board;
+    document.getElementById("bv-board-markup").disabled = !id || !board;
+    scheduleRender();
+  }
+
+  var markupViewportKey;
+  function reportMarkupViewport() {
+    if (!workspace || !workspaceBoardID || !boardViewport) return;
+    // Normalize board coordinates so PencilKit stroke widths remain stable
+    // across file formats with different raw coordinate scales.
+    var units = board.diag / 1000;
+    var x = board.bbox[0] * kxNow() + view.tx;
+    var y = -board.bbox[3] * view.k + view.ty;
+    var origin = rotAboutCenter(x, y, view.rot);
+    var east = rotAboutCenter(x + units * kxNow(), y, view.rot);
+    var south = rotAboutCenter(x, y + units * view.k, view.rot);
+    var rect = boardViewport;
+    var pose = [east.x - origin.x, east.y - origin.y, south.x - origin.x, south.y - origin.y,
+                origin.x - rect.left, origin.y - rect.top, rect.left, rect.top,
+                rect.right - rect.left, rect.bottom - rect.top];
+    var key = workspaceBoardID + ":" + layerIdx + ":" + pose.join(",");
+    if (key === markupViewportKey) return;
+    markupViewportKey = key;
+    workspace.markupViewport(workspaceBoardID, layerIdx, pose);
+  }
+
+  function noteTarget() {
+    if (sel && board.comps[sel.ci]) {
+      var component = board.comps[sel.ci];
+      var pin = component.pins[sel.pin];
+      return pin ? { reference: component.ref, pin: String(pin.name == null ? sel.pin + 1 : pin.name) }
+                 : { reference: component.ref };
+    }
+    var net = netName(hlNet);
+    return net ? { net: net } : {};
+  }
+
+  function showBoardNote(id, target) {
+    if (id !== workspaceBoardID || !board) return;
+    if (target.reference) {
+      var ci = board.comps.findIndex(function (c) { return c.ref === target.reference; });
+      if (ci < 0) { showToast("Component is unavailable"); return; }
+      var component = board.comps[ci];
+      var pin = target.pin === undefined ? -1 : component.pins.findIndex(function (p, index) {
+        return String(p.name == null ? index + 1 : p.name) === target.pin;
+      });
+      if (layerIdx >= 0 && layerIdx !== component.layer) {
+        reorient(function () { layerIdx = component.layer; });
+      }
+      suppressProbe = true;
+      selectComp(ci, pin, true, pin >= 0 ? "net" : "pins");
+      suppressProbe = false;
+    } else if (target.net) {
+      var net = board.nets.indexOf(target.net);
+      if (net < 0) { showToast("Net is unavailable"); return; }
+      setHighlight(net, false);
+      centerNet(net);
+      suppressProbe = true;
+      openNetPanel(net);
+      suppressProbe = false;
+    } else {
+      fitView();
+    }
+  }
+
+  var workspace = window.TraceKit;
+  var snapRotation = true;
+  var snapButton = document.getElementById("bv-rotation-snap");
+  var suppressProbe = false;
+  function notifySelection(kind, value, component, pin, manual) {
+    if (workspace && workspaceBoardID && value && (!suppressProbe || manual)) {
+      workspace.followSelection(workspaceBoardID, kind, value, component || null, pin || null, !!manual);
+    }
+  }
+  var deviceAppearance = window.matchMedia("(prefers-color-scheme: dark)");
+  var interfaceTheme = "system";
+  var showPinLabels = false;
+
+  function applyInterfaceTheme() {
+    document.documentElement.dataset.uiTheme = interfaceTheme === "system"
+      ? (deviceAppearance.matches ? "dark" : "light") : interfaceTheme;
+  }
+
+  function setRotationSnap(enabled) {
+    snapRotation = enabled;
+    snapButton.classList.toggle("on", enabled);
+    snapButton.setAttribute("aria-pressed", String(enabled));
+    if (!board || !enabled) return;
+    var quarterTurn = Math.PI / 2;
+    view.rot = Math.round(view.rot / quarterTurn) * quarterTurn;
+    needRaster = true;
+    scheduleRender();
+  }
+
+  function setAppearance(settings) {
+    interfaceTheme = settings.interfaceTheme || "system";
+    setRotationSnap(settings.snapRotation !== false);
+    setPinLabels(settings.pinLabels === true);
+    setInspectorDock(settings.inspectorDock || "bottom");
+    colorComponents = settings.colorComponents === true;
+    applyInterfaceTheme();
+    applyBoardPalette(settings.boardPalette || "classic");
+    if (board && sel && sel.pin < 0) elPanelMeta.textContent = describeComponent(board.comps[sel.ci]);
+  }
+
+  function setPinLabels(enabled) {
+    showPinLabels = enabled;
+    pinLabelsButton.classList.toggle("on", enabled);
+    pinLabelsButton.setAttribute("aria-pressed", String(enabled));
+    scheduleRender();
+  }
+
+  function setInspectorDock(dock) {
+    dockControl.value = dock;
+    elPanel.dataset.dock = dock;
+    if (cssW && cssH) syncBoardViewport();
+  }
+
+  var tourIndex = -1;
+  var tourTarget;
+  var tourSteps = [
+    { title: "Orient the board", target: "bv-flip",
+      copy: "Pinch to zoom and drag to pan. Flip switches between Top and Bottom. Mirror reverses the view, and Snap locks rotation to quarter turns." },
+    { title: "Follow a pin", target: "bv-tab-net",
+      copy: "R1 pin 2 is on the LED_A net. The Net tab lists every connected pin, its component, and its board side.",
+      action: function () {
+        var ci = board.comps.findIndex(function (component) { return component.ref === "R1"; });
+        if (ci >= 0) {
+          var pin = board.comps[ci].pins.findIndex(function (item) { return String(item.name) === "2"; });
+          if (pin >= 0) selectComp(ci, pin, true, "net");
+        }
+      } },
+    { title: "Follow the same net in the PDF", target: "bv-pdf-references",
+      copy: "The paired schematic highlights LED_A. Tap D1 in the schematic or choose its row in the Net tab to jump to the Bottom side." },
+    { title: "Arrange your workspace", target: "bv-dock-control",
+      copy: "Use Dock to move the inspector to either side or the bottom. Turn on Pin Labels and zoom in to read the pads. The practice pair is saved in Library." }
+  ];
+
+  function endTour() {
+    if (tourTarget) tourTarget.classList.remove("bv-tour-focus");
+    tourTarget = null;
+    tourIndex = -1;
+    document.getElementById("bv-tour").classList.add("hidden");
+  }
+
+  function showTourStep(index) {
+    if (!board || index >= tourSteps.length) { endTour(); return; }
+    var step = tourSteps[index];
+    if (tourTarget) tourTarget.classList.remove("bv-tour-focus");
+    tourIndex = index;
+    tourTarget = document.getElementById(step.target);
+    tourTarget.classList.add("bv-tour-focus");
+    document.getElementById("bv-tour-title").textContent = (index + 1) + " of " + tourSteps.length + " · " + step.title;
+    document.getElementById("bv-tour-copy").textContent = step.copy;
+    document.getElementById("bv-tour-back").disabled = index === 0;
+    document.getElementById("bv-tour-next").textContent = index + 1 === tourSteps.length ? "Finish" : "Next";
+    document.getElementById("bv-tour").classList.remove("hidden");
+    if (step.action) step.action();
+  }
+
+  function startTour() { showTourStep(0); }
+
+  function setupGuide() {
+    var guide = document.getElementById("bv-guide");
+    var opener;
+    function openGuide(e) {
+      opener = e.currentTarget;
+      guide.classList.remove("hidden");
+      document.getElementById("bv-guide-close").focus({ preventScroll: true });
+    }
+    function closeGuide() {
+      guide.classList.add("hidden");
+      if (opener) opener.focus({ preventScroll: true });
+    }
+    function openPractice(tour) {
+      closeGuide();
+      workspace.openPractice(tour);
+    }
+    document.getElementById("bv-home-learning").classList.remove("hidden");
+    document.getElementById("bv-home-help").addEventListener("click", openGuide);
+    document.getElementById("bv-help").addEventListener("click", openGuide);
+    document.getElementById("bv-guide-close").addEventListener("click", closeGuide);
+    document.getElementById("bv-practice").addEventListener("click", function () { openPractice(false); });
+    document.getElementById("bv-start-tour").addEventListener("click", function () { openPractice(true); });
+    document.getElementById("bv-tour-close").addEventListener("click", endTour);
+    document.getElementById("bv-tour-next").addEventListener("click", function () { showTourStep(tourIndex + 1); });
+    document.getElementById("bv-tour-back").addEventListener("click", function () {
+      if (tourIndex > 0) showTourStep(tourIndex - 1);
+    });
+    guide.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") closeGuide();
+      if (e.key !== "Tab") return;
+      var buttons = guide.querySelectorAll("button");
+      var first = buttons[0], last = buttons[buttons.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
+  }
+
+  if (workspace) {
+    btnLayer.classList.add("hidden");
+    document.getElementById("bv-workspace").insertBefore(btnMirror, btnFlip);
+    pinLabelsButton.classList.remove("hidden");
+    pinLabelsButton.addEventListener("click", function () {
+      setPinLabels(!showPinLabels);
+      workspace.setPinLabels(showPinLabels);
+    });
+    var dockLabel = document.getElementById("bv-dock-control");
+    dockLabel.classList.remove("hidden");
+    dockLabel.addEventListener("click", function (e) { e.stopPropagation(); });
+    dockControl.addEventListener("change", function () {
+      setInspectorDock(dockControl.value);
+      workspace.setInspectorDock(dockControl.value);
+      if (activeTab === "net") revealSelectedNetRow();
+    });
+    snapButton.addEventListener("click", function () {
+      setRotationSnap(!snapRotation);
+      workspace.setRotationSnap(snapRotation);
+    });
+    document.getElementById("bv-workspace").classList.remove("hidden");
+    setupGuide();
+    updateHome();
+    var pdfReferences = document.getElementById("bv-pdf-references");
+    pdfReferences.classList.remove("hidden");
+    pdfReferences.addEventListener("click", function () {
+      if (!board || !workspaceBoardID) return;
+      var net = netName(hlNet);
+      var component = sel ? board.comps[sel.ci] : null;
+      if (net && (activeTab === "net" || !sel)) {
+        notifySelection("net", net, component && component.ref, noteTarget().pin, true);
+      } else if (component) {
+        notifySelection("component", component.ref, null, null, true);
+      }
+    });
+    document.getElementById("bv-library").addEventListener("click", function () { workspace.openLibrary(); });
+    document.getElementById("bv-board-markup").addEventListener("click", function () {
+      if (board && workspaceBoardID) workspace.openBoardMarkup(workspaceBoardID);
+    });
+    document.getElementById("bv-appearance").addEventListener("click", function () { workspace.openAppearance(); });
+    deviceAppearance.addEventListener("change", applyInterfaceTheme);
+    boardNotes.addEventListener("click", function () {
+      if (board && workspaceBoardID) workspace.openBoardNotes(workspaceBoardID, noteTarget());
+    });
+  }
+
+  /* ------------------------------------------------------------------ *
    *  Boot
    * ------------------------------------------------------------------ */
   window.addEventListener("resize", resizeCanvas);
+  if (typeof ResizeObserver !== "undefined") {
+    var viewportObserver = new ResizeObserver(function () {
+      syncToolbarBounds();
+      syncBoardViewport();
+    });
+    viewportObserver.observe(elToolbar);
+    viewportObserver.observe(elPanel);
+  }
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", resizeCanvas);
   }
@@ -2641,6 +3208,8 @@
     alog("js error: " + e.message + " @" + e.filename + ":" + e.lineno);
   });
 
+  if (workspace) setAppearance(workspace.appearance || {});
+  else applyBoardPalette("classic");
   if (!hasAndroid) initDevHarness();
   resizeCanvas();
   scheduleRender();

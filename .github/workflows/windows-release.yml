@@ -149,33 +149,29 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
-      - name: Install XcodeGen
-        run: brew install xcodegen
       - name: Fetch dependencies
         run: bash ios/fetch_deps.sh
       - name: Build iOS device app
-        working-directory: ios
         run: |
-          xcodegen generate
-          xcodebuild -project Boardview.xcodeproj -scheme Boardview \
+          xcodebuild -workspace TraceKit.xcworkspace -scheme TraceKit \
             -configuration Release -destination generic/platform=iOS \
-            -derivedDataPath "$RUNNER_TEMP/boardview-derived" \
+            -derivedDataPath "$RUNNER_TEMP/tracekit-derived" \
             CODE_SIGNING_ALLOWED=NO build
       - name: Package unsigned sideload IPA
         env:
-          RELEASE_VERSION: ${{ inputs.version }}
+          TRACEKIT_BUILD_DIR: ${{ runner.temp }}/tracekit-derived/Build/Products/Release-iphoneos
         run: |
           set -euo pipefail
-          [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          RELEASE_VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$TRACEKIT_BUILD_DIR/TraceKit.app/Info.plist")"
           mkdir -p "$RUNNER_TEMP/ipa/Payload" release
-          cp -R "$RUNNER_TEMP/boardview-derived/Build/Products/Release-iphoneos/Boardview.app" "$RUNNER_TEMP/ipa/Payload/"
-          app="$RUNNER_TEMP/ipa/Payload/Boardview.app"
+          cp -R "$TRACEKIT_BUILD_DIR/TraceKit.app" "$RUNNER_TEMP/ipa/Payload/"
+          app="$RUNNER_TEMP/ipa/Payload/TraceKit.app"
           find "$app" -type f -print0 | while IFS= read -r -d '' f; do
             if file "$f" | grep -q 'Mach-O'; then codesign --remove-signature "$f" 2>/dev/null || true; fi
           done
           find "$app" -name _CodeSignature -type d -prune -exec rm -rf {} +
           find "$app" -name embedded.mobileprovision -type f -delete
-          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/release/ThermeteryBoardviewer-$RELEASE_VERSION-ios-unsigned.ipa" Payload)
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/release/TraceKit-$RELEASE_VERSION-ios-unsigned.ipa" Payload)
           (cd release && shasum -a 256 *.ipa > SHA256SUMS-ios.txt)
       - uses: actions/upload-artifact@v4
         with:

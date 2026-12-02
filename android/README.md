@@ -14,7 +14,7 @@ anything here.
 | `settings.gradle.kts`, `build.gradle.kts`, `gradle.properties`, `app/build.gradle.kts` | Gradle config (AGP 8.7.3, Kotlin 2.0.21, Chaquopy 17.0.0) | shell |
 | `app/src/main/java/com/thermetery/boardview/` | Kotlin sources | shell |
 | `app/src/main/res/` | theme + launcher icon | shell |
-| `app/src/main/assets/` | viewer.html / viewer.js / viewer.css (architecture notes: `../docs/WEB_CORE.md`) | renderer agent |
+| `app/src/main/assets/` | viewer.html / viewer.js / viewer.css (architecture notes: `../docs/WEB_CORE.md`) | shared renderer |
 | `app/src/main/jniLibs/` | prebuilt `lib{tvw,xzz,rc6}_native.so` (arm64-v8a, x86_64) | already built — do not touch |
 
 Python sources are **not** checked in under `android/` — a Gradle task

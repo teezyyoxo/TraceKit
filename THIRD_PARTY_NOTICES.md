@@ -43,7 +43,7 @@ is licensed under LGPL-3.0-or-later (see [LICENSE](LICENSE)).
 
 - Upstream:  https://github.com/OpenBoardView/OpenBoardView
 - Used for:
-  - reference to the BRD / BRD2 ASCII boardview format
+  - reference to plain and byte-encoded legacy BRD and BRD2 boardview formats
     (`brd_parser.py` — independent Python implementation, does not
     include or derive from OpenBoardView's C++ source).
   - reference to the Allegro Extracta `.fz` record schema

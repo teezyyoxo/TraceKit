@@ -10,7 +10,7 @@ import os
 final class PythonRuntime {
     static let shared = PythonRuntime()
 
-    static let log = Logger(subsystem: "com.thermetery.boardview", category: "BoardviewPy")
+    static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "TraceKit", category: "TraceKitPy")
 
     private let queue = DispatchQueue(label: "python-worker", qos: .userInitiated)
     private var started = false
@@ -35,7 +35,7 @@ final class PythonRuntime {
             // dylibs — both consumed by src/runtime_paths.py.
             let appSupport = FileManager.default.urls(
                 for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            let dataDir = appSupport.appendingPathComponent("Thermetery Boardviewer")
+            let dataDir = appSupport.appendingPathComponent("TraceKit", isDirectory: true)
             try? FileManager.default.createDirectory(
                 at: dataDir, withIntermediateDirectories: true)
             setenv("BOARDVIEWER_DATA_DIR", dataDir.path, 1)

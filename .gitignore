@@ -1,4 +1,4 @@
-# Private / sensitive content — never commit
+# Private local files and workspace guidance
 private/
 notes/
 rules-private/
@@ -28,6 +28,8 @@ nda/
 *.cst
 *.brdview
 *.pdf
+!/ios/Practice/LED Practice Board.brd
+!/ios/Practice/LED Practice Schematic.pdf
 # eM-Test Expert ICT sets (format/parts/pins/nails/nets .asc + vendor BOMs)
 *.asc
 *.bom
@@ -68,14 +70,14 @@ boardviewer/
 # Scratch / one-off / backup files left around the working tree.
 *.bak
 tvw_seg_*.txt
-_subagent_legacy.txt
-_extract_subagent.py
 
 # Editor / OS junk
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+/TraceKit.xcworkspace/*
+!/TraceKit.xcworkspace/contents.xcworkspacedata
 
 # Native extensions (compiled DLLs / shared libraries)
 *.dll

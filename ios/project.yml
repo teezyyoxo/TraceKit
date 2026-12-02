@@ -1,24 +1,24 @@
-# XcodeGen project definition for the iOS shell (`xcodegen generate`, then
-# build ios/Boardview.xcodeproj). Mirrors android/app/build.gradle.kts:
-# same app id, versionName/versionCode, and the same three-component
-# architecture (shell + shared JS renderer + embedded Python parser core).
+# XcodeGen project definition for the TraceKit iOS shell. The parser and
+# renderer are shared with Android, while the app identity is independent.
 # Run ios/fetch_deps.sh once before the first build.
-name: Boardview
+name: TraceKit
 options:
   createIntermediateGroups: true
   deploymentTarget:
     iOS: "15.0"
+configFiles:
+  Debug: Config/TraceKit.xcconfig
+  Release: Config/TraceKit.xcconfig
 settings:
   base:
-    DEVELOPMENT_TEAM: TBF6XLG285
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.3.0"
-    CURRENT_PROJECT_VERSION: "9"
+    MARKETING_VERSION: "0.0.1"
+    CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MACCATALYST: false
 targets:
-  Boardview:
+  TraceKit:
     type: application
     platform: iOS
     sources:
@@ -28,20 +28,17 @@ targets:
         embed: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.thermetery.boardview
-        PRODUCT_NAME: Boardview
+        PRODUCT_BUNDLE_IDENTIFIER: $(TRACEKIT_BUNDLE_IDENTIFIER)
         SWIFT_OBJC_BRIDGING_HEADER: Boardview/Sources/Boardview-Bridging-Header.h
-        INFOPLIST_KEY_CFBundleDisplayName: Boardview
     info:
       path: Boardview/Info.plist
       properties:
-        CFBundleDisplayName: Boardview
+        CFBundleDisplayName: TraceKit
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        # Export compliance: the app uses standard encryption (DES/RC6 decryption of
-        # user-keyed board files); documentation approved in App Store Connect.
+        # DES/RC6 decryption is inherited. Any App Store export-compliance
+        # filing must be for TraceKit.
         ITSAppUsesNonExemptEncryption: true
-        ITSEncryptionExportComplianceCode: 1ee61701-d50a-43c2-932a-fa5eff94a9cb
         UILaunchScreen:
           UIColorName: LaunchBackground
         UISupportedInterfaceOrientations:
@@ -56,6 +53,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: false
+        # Keep imported type identifiers so existing Files associations work.
         CFBundleDocumentTypes:
           - CFBundleTypeName: PCB boardview file
             CFBundleTypeRole: Viewer
@@ -105,3 +103,12 @@ targets:
         script: "\"$PROJECT_DIR/build_kernels.sh\"\n"
         shell: /bin/bash
         basedOnDependencyAnalysis: false
+schemes:
+  TraceKit:
+    build:
+      targets:
+        TraceKit: all
+    run:
+      config: Debug
+    archive:
+      config: Release

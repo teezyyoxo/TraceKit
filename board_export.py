@@ -361,11 +361,14 @@ def _open_board(path: str, key: Optional[str]) -> str:
             if outline_miny < bb_miny: bb_miny = outline_miny
             if outline_maxy > bb_maxy: bb_maxy = outline_maxy
 
-    # Board outline segments (XZZ stashes them on the model,
-    # xzzpcb_parser.py:846) also count toward the overall bounds.
-    for seg in getattr(model, "outline_segments", None) or []:
-        for px, py in seg:
-            px, py = _num(px), _num(py)
+    # Some formats store a full contour, others supply individual edges.
+    board_outline = []
+    for segment in getattr(model, "outline_segments", None) or []:
+        points = [(_num(px), _num(py)) for px, py in segment]
+        if len(points) < 2:
+            continue
+        board_outline.append(points)
+        for px, py in points:
             if px < bb_minx: bb_minx = px
             if px > bb_maxx: bb_maxx = px
             if py < bb_miny: bb_miny = py
@@ -397,6 +400,8 @@ def _open_board(path: str, key: Optional[str]) -> str:
         "nets": nets,
         "components": components,
     }
+    if board_outline:
+        out["outline"] = board_outline
 
     # Serialize before publishing the model.  If a very large payload cannot
     # be encoded, the UI still shows the previous board and load_traces()

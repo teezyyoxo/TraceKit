@@ -1,121 +1,81 @@
-# Thermetery Boardviewer
+# TraceKit
 
-A pan/zoom viewer for PCB boardview files, with component and net
-browsing. Multi-layer trace inspection on GPU PCBs (TOP, BOTTOM,
-INNER_1..N), pin↔net mapping for every supported format, and cross-layer
-trace highlight when a net is selected.
+> [!NOTE]
+> TraceKit is a fork of [Thermetery Boardview](https://github.com/Thermetery-Technology-LLC/thermetery-boardview) by [Thermetery Technology LLC](https://github.com/Thermetery-Technology-LLC).
 
-The viewer (`viewer.py`) is the focus of this project. The repository
-also contains an **experimental, work-in-progress repair walker**
-(`walker.py`) layered on the same parser/renderer core — see
-[Experimental: repair walker](#experimental-repair-walker-work-in-progress)
-at the bottom. It is early-stage and not the maintained surface of this
-repo.
+TraceKit is an offline boardview and schematic workspace for electronics repair on iPhone and iPad. Version **0.0.1 (build 1)** targets iOS and iPadOS 15.0 or later. Try the included practice files or bring your own.
+
+## What you can do
+
+- **Inspect boards.** Find components and nets, see which pins share a net, and pan, zoom, flip, mirror, or rotate the board. Trace geometry appears where the board format provides it.
+- **Keep a local library.** Create a named board group and add a boardview and schematic in either order. Library files, groups, and links stay available offline across app updates.
+- **Cross-probe a pair.** Board selections open and highlight the matching schematic label. Tap a recognized label in the schematic pane to select its component or net on the board. Save a PDF alias when the two documents use different labels.
+- **Annotate your work.** Save location-linked text notes and draw or write with Apple Pencil. Board ink stays attached to its side, and schematic ink stays attached to its page. Library copies retain markup between sessions.
+- **Customize the workspace.** Choose System, Light, Dark, or Workbench for the interface. Set the board palette separately and color-code components by type.
+
+## Get started
+
+The paired **LED Practice Board** and schematic appear in **Library** on first launch. Open **Help** for Quick Start or choose **Start Tour** for a guided walkthrough.
+
+Open **Library → Create** to start a group, or **Library → Import** to add a file. Tap a board group to manage its files or rename it. After opening a boardview from the Library, tap **X** to return to the board. For a quick look at a board, use **Open** in the board viewer.
 
 ## Supported formats
 
-| Format                      | Extension(s)              | Notes                          |
-| --------------------------- | ------------------------- | ------------------------------ |
-| GENCAD 1.4                  | `.cad`                    | Mentor / Teradyne ASCII        |
-| OpenBoardView ASCII         | `.brd`, `.brd2`, `.bv`    | BRD2 (modern) and legacy BRD   |
-| Teboview — Gigabyte         | `.tvw`                    | binary; pin↔net + traces       |
-| Teboview — Compal / Lenovo  | `.tvw`                    | binary; auto-detected variant (Thinkpad NM-B501, etc.); connector + chip-class decoding |
-| Allegro Extracta `.fz`      | `.fz`                     | binary; ASRock = zlib-only, ASUS = RC6+zlib (needs an FZKey at `private/fz_key.txt`) |
-| XZZPCB (MSI / repair shops) | `.pcb`                    | binary, DES-encrypted; needs an XZZ key (see THIRD_PARTY_NOTICES.md) |
-| eM-Test Expert ICT set      | `.asc` (directory)        | five-file ASCII set (`format`/`parts`/`pins`/`nails`/`nets` .asc, mid-2000s ASUS); open any member file or the directory |
-
-The loader (`src/parsers/boardview.py`) dispatches by extension and content sniff.
-For the TVW binary format see [TVW_FORMAT.md](TVW_FORMAT.md) /
-[TVW_FORMAT.html](TVW_FORMAT.html) — a working spec covering the file
-macro layout, coordinate system, master-footprint pin-position decoder,
-the 38-byte pad records that carry the pin↔net mapping, and (from the
-Compal/Lenovo work) the chip-class enum and connector pin transform.
-
-### Encrypted formats — supplying a key
-
-ASUS `.fz` (RC6) and XZZPCB `.pcb` (DES) files are encrypted and need a key,
-which is not shipped. The default location is `private/fz_key.txt` (ASUS,
-44 hex words) / `private/XZZ_Key.txt` (XZZ, 16 hex digits). If that file is
-missing you can still supply the key:
-
-- **In the viewer** — opening such a board pops a dialog to paste the key,
-  then offers to save it to `private/` for next time (opt-in; `private/` is
-  gitignored).
-- **Settings → Decryption keys…** — a per-format key manager
-  (load/validate/save/clear) that shares its validation logic with the
-  Android key screen.
-- **Environment** — set `FZ_KEY` or `XZZPCB_KEY`.
-- **CLI** — `python -m src.viewer board.fz --key "<key>"`.
-
-Without a key, XZZ boards still load their cleartext outline + test pads;
-an ASUS `.fz` cannot open at all (its whole body is encrypted).
-
-## Install
-
-The viewer runs on stdlib + tkinter alone; the optional packages in
-`requirements.txt` enable the faster trace renderers.
-
-```
-pip install -r requirements.txt
-```
-
-| File | Adds | For |
+| Format | Extension | Support |
 | --- | --- | --- |
-| `requirements.txt` | numpy, skia-python, pyopengltk, PyOpenGL, tkinterdnd2 | renderer tiers + drag-drop |
-| `requirements-walker.txt` | PyYAML, openpyxl, pymupdf, anthropic, openai, keyring | **experimental** walker only — skip unless you want to try it |
+| GENCAD 1.4 | `.cad` | Mentor and Teradyne ASCII boardviews |
+| OpenBoardView BRD | `.brd`, `.brd2`, `.bv` | BRD2 and supported plain or encoded legacy BRD variants |
+| Teboview, Gigabyte | `.tvw` | Pin and net data plus routed traces where available |
+| Teboview, Compal and Lenovo | `.tvw` | Automatically identified variant with connector and chip decoding |
+| Allegro Extracta | `.fz` | ASRock zlib and ASUS RC6 with zlib. Encrypted ASUS files require an FZ key. |
+| XZZPCB | `.pcb` | DES-encrypted component and pin records require an XZZ key. |
+| eM-Test Expert ICT | Folder of `.asc` files | Use **Folder** to open the set of format, parts, pins, nails, and nets files. |
+| PDF schematic | `.pdf` | Import through **Library**. Cross-probing uses selectable text and saved aliases. |
 
-### Windows installer and portable build
+Use **Keys** or the opening prompt to supply a key for an encrypted board. The [Teboview format notes](TVW_FORMAT.md) describe both TVW variants.
 
-Windows releases are self-contained: end users do not need Python, Meson,
-Ninja, or GCC. Build both the per-user installer and portable ZIP from a fresh
-Windows checkout with:
+## Build and try TraceKit
 
-```powershell
-.\packaging\build_windows.cmd -Clean
+Build from source on a Mac with full Xcode and the iOS SDK. Local builds are the way to try this version until TestFlight App Store distribution become available.
+
+### Xcode
+
+1. From the checkout root, run `./ios/fetch_deps.sh` once to download the pinned Python and NumPy dependencies.
+2. Open [TraceKit.xcworkspace](TraceKit.xcworkspace) and select the **TraceKit** scheme.
+3. Choose an iPad simulator and press **Run**. To run on your own iPad, connect and unlock it, enable Developer Mode if prompted, and select your development team under **Signing & Capabilities**.
+
+### VS Code
+
+Open the checkout in VS Code on the same Mac and use its integrated terminal. After running `./ios/fetch_deps.sh`, run the following from the repository root on Apple silicon.
+
+```sh
+xcodebuild -workspace TraceKit.xcworkspace -scheme TraceKit \
+  -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath ios/DerivedData ARCHS=arm64 build
 ```
 
-The script bootstraps pinned packaging dependencies, compiles the three native
-parser DLLs with LTO, runs source and frozen-app diagnostics, and writes the
-artifacts plus `SHA256SUMS.txt` under `release/`. See
-`packaging/README.md` for release switches and CI details.
+Boot an iPad in Simulator and run these commands. If several simulators are booted, use the iPad’s identifier from `xcrun simctl list devices booted` in place of `booted`.
 
-The installed app stores settings and remembered keys under
-`%LOCALAPPDATA%\Thermetery Boardviewer`. The portable ZIP has a marker that
-keeps them under its adjacent `data` directory; remove `data\private` before
-sharing a used portable folder because remembered keys are plaintext files.
+```sh
+xcrun simctl install booted ios/DerivedData/Build/Products/Debug-iphonesimulator/TraceKit.app
+xcrun simctl launch booted io.github.teezyyoxo.tracekit
+```
+
+The [build guide](docs/BUILD.md) covers dependency setup and signing for physical devices.
+
+## Controls
 
 ### iPhone and iPad
 
-iOS releases (tags `v<version>-ios`) ship an unsigned IPA that you install
-with a sideloading tool such as Sideloadly, AltStore or SideStore, signed
-with your own Apple ID. Step-by-step instructions are in
-[ios/README.md](ios/README.md#install-by-sideloading).
+- Drag to pan, pinch or double-tap to zoom, and tap **Fit** to show the whole board. Twist with two fingers to rotate. **Snap** is locked to 90° by default. Tap it to toggle free rotation.
+- Boards open on **TOP**. Tall BRD layouts open horizontally. **Flip** in the toolbar switches sides and shows which side is visible. The bottom side mirrors automatically. The viewer draws the board’s perimeter when the file includes it.
+- Tap a component to see its pins. Tap a pad or a pin row to name and highlight its net. Tap a member in the **Net** tab to jump to that pin, including across sides. Search by component designator or net name.
+- Use **Dock** in the inspector to move it to the left, right, or bottom on iPad. Turn on **Pin Labels** and zoom in to read pin names and numbers on the board.
+- Use **Measure** and tap two points. Use **Notes** to annotate the current selection, or **Appearance** to change the interface, board palette, and component colors.
+- On a paired board, select a component or pin to highlight its reference in the schematic pane. For a connected pin, switch between **Net** and **Component**. Net matches near the selected component appear first when available. Tap a recognized PDF label to jump back, or use **Links → Add PDF Alias** for a different schematic label.
+- Use **Markup** to write or draw on a board or PDF. The markup controls include a pen, eraser, undo, redo, and clear all. The native palette appears on Pencil contact or supported hover and hides after a short idle period. PDF markup requires iOS or iPadOS 16 or later.
 
-## Running
-
-```
-pip install -r requirements.txt          # optional GPU renderer deps
-
-python -m src.viewer                     # opens a file picker
-python -m src.viewer path/to/board.tvw   # loads directly
-python -m src.viewer --smoke-test        # headless import/launch check
-```
-
-> **Note:** The project uses a [src layout](https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/),
-> so you must run modules as packages (`python -m src.<module>`). Do not run
-> files directly from inside `src/` — relative imports will fail.
-
-### Tests
-
-```
-pip install pytest
-python -m pytest tests/
-```
-
-CI runs the suite on Windows and Ubuntu for every push and pull request
-(`.github/workflows/tests.yml`).
-
-## Controls
+### Desktop viewer inherited from Thermetery Boardview
 
 - **Drag** to pan, **wheel** to zoom around the cursor, **Home** to
   fit-to-window.
@@ -173,121 +133,9 @@ fast-path shared libraries and prints a one-time stderr warning (with per-format
 slowdown and the meson build command) for any that are missing, so a fresh
 checkout that forgot to compile them is obvious before you open a board.
 
-## Renderer tiers
+## Development
 
-A dense modern board's trace layer can top 40k segments; `tk.Canvas`
-can't draw that fast per frame. The viewer picks the fastest available
-tier at startup:
-
-1. **GPU** — `pyopengltk` + `PyOpenGL` + `skia-python` + `numpy`.
-   Sub-10 ms frames at heavy zoom on 13k-trace boards. Default when
-   available.
-2. **CPU** — `skia-python` + `numpy`. Off-screen Skia surface composited
-   into a PPM and handed to `tk.PhotoImage` (Tcl's C image loader).
-   ~30–50 ms/frame.
-3. **Fallback** — plain `tk.Canvas` lines. No pip deps; single-digit FPS
-   on busy boards.
-
-`pip install -r requirements.txt` gets you the GPU tier on most machines.
-
-## Native fast paths
-
-Three optional C shared libraries accelerate cold-load. Each has a pure-Python
-fallback in its `.py` wrapper, so the viewer works without compiling
-anything (you just wait longer):
-
-| Library              | Speeds up                    | Penalty when absent              |
-| ---------------------| ---------------------------- | -------------------------------- |
-| `tvw_native`          | TVW pad/poly/net scanners    | +1–2 s per `.tvw`                |
-| `xzz_native`          | XZZPCB DES decryption        | +30–60 s per `.pcb` (~100× hit)  |
-| `rc6_native`          | ASUS `.fz` RC6 decryption    | +6 s per ASUS `.fz`              |
-
-### Building
-
-The project uses [Meson](https://mesonbuild.com/) to compile the C sources.
-Install Meson and a C compiler (gcc/clang), then:
-
-```bash
-pip install meson ninja                    # or: pip install -r requirements.txt
-meson setup build                         # configure
-ninja -C build                            # compile (or: meson compile -C build)
-```
-
-This produces the shared libraries in `build/parsers/` and copies them into
-`src/parsers/native/`. On Windows the output is `.dll`; on macOS `.dylib`;
-on Linux `.so`. The viewer/walker auto-detect the platform extension and
-warn at launch if any library is missing.
-
-> **Note:** Decrypted plaintext (XZZPCB / ASUS FZ) is never written to disk —
-> caching proprietary file contents is an IP/leakage hazard.
-
-## Layout
-
-```
-# Parsers (shared by the viewer, the walker, and the Android export)
-src/parsers/boardview.py           unified loader — one FORMATS table drives extension dispatch + content sniff
-src/parsers/gencad_parser.py       .cad  → BoardModel (also defines the BoardModel/Component/Shape contract)
-src/parsers/brd_parser.py          .brd / .brd2 / .bv  → BoardModel
-src/parsers/asc_parser.py          .asc directory set (eM-Test Expert ICT)  → BoardModel
-src/parsers/fz_parser.py           .fz (Allegro Extracta)  → BoardModel  (RC6 pieces MIT)
-src/parsers/xzzpcb_parser.py       .pcb (XZZPCB V1.0)  → BoardModel  (port of XZZPCBFile.cpp + dhuertas/DES, MIT)
-src/parsers/tvw_parser.py          .tvw  → BoardModel; variant dispatch (Gigabyte vs Compal/Lenovo)
-src/parsers/tvw_master_fp.py       TVW master-footprint pin-position decoder
-src/parsers/tvw_trace_scanners.py  TVW trace-record scanners (pads / segments / polylines / chains)
-src/tvw_compal.py                  Compal/Lenovo TVW decoder (chip enumeration, pin↔net, connectors)
-src/tvw_topology.py                TVW trace topology graph (segments + polylines, .topocache.pkl)
-src/ratsnest.py                    synthetic ratsnest topology (when no trace geometry)
-src/parsers/native/                optional C fast paths (RC6 / DES / TVW scanners) — see its README.md
-
-# Shared app core
-src/board_canvas.py           the two render-tier canvases (CPU + GL) + tier factory + layer palette
-src/ui_panels.py              autocomplete search, component pin list, net node list
-src/app_common.py             native-DLL preflight, warning popups, pin natural sort, JSON config store
-src/units.py                  units-per-mm span heuristic (shared with board_export)
-src/runtime_paths.py          writable-path policy, native-lib + private-key search paths
-src/key_store.py              decryption-key persistence + validation (shared with Android)
-
-# Apps (entry points — run as `python -m src.<module>`)
-src/viewer.py                 the viewer app: window, menus, file-open/key flow, key manager
-src/walker.py                 experimental diagnostic walk app (walk-step engine + chat panel)
-src/linker.py                 rules YAML × BoardModel → linked probe instructions
-src/signal_match.py           fuzzy signal-name matcher
-src/schematic_text.py         schematic PDF → per-page signal index
-
-# Android
-android/                      Kotlin WebView app; bundles the parser core via Chaquopy
-board_export.py               BoardModel → JSON wire format for the Android renderer
-docs/android_contract.md      the desktop↔Android contract
-
-# Dev tools (not shipped; run as `python -m tools.<name>`)
-tools/                        format probes, verification drivers, rules converter — see tools/README.md
-
-# Build
-meson.build                   Meson build definition for native C libraries
-
-# Docs / licensing
-TVW_FORMAT.md / .html         Teboview binary format spec
-THIRD_PARTY_NOTICES.md        MIT attributions (OpenBoardView, dhuertas/DES, inflex/teboviewformat)
-LICENSES/                     verbatim license texts: embedded MIT code + bundled runtime components (PyOpenGL BSD, Tcl/Tk)
-```
-
-## Status
-
-Boardview parsing verified across:
-
-- MSI MS-7680 Rev 5.1, MSI MS-17E7, ASUS ROG Maximus Z690 EXTREME,
-  Dell Alienware Area 51M / 17 R4 (GENCAD)
-- Apple iMac A1311 820-2492-A (BRD)
-- Gigabyte Z490 VISION G, X570 GAMING X, B550 AORUS PRO AC (TVW, Gigabyte)
-- Gigabyte GV-N780OC-3GD GPU (TVW, 10-layer — exercises the multi-layer
-  trace cycle and cross-layer highlight)
-- Lenovo Thinkpad T480 NM-B501 (TVW, Compal/Lenovo variant — connector +
-  chip-class decoding, JKBL1/JTAG2 pin↔net verified)
-- ASRock X370P-RO4, Z390 Pro4, Z97X Killer (FZ, zlib-only)
-- ASUS PRIME Z370-A, ASUS GTX 1080 Ti STRIX (FZ, zlib-only)
-- MSI V389 / 7913 / 7914 / 7A05 / 7A06 series, PS5 EDM-010 (XZZPCB)
-- ASUS N4L-VM DH 60-MJB000-C11 (eM-Test Expert `.asc` set — 1542 parts,
-  2006 nets, ICT via-nails)
+See [build and test instructions](docs/BUILD.md), [the changelog](CHANGELOG.md), [the roadmap](ROADMAP.md), and [the privacy policy](privacy.md). [Upstream documentation and attribution](docs/UPSTREAM.md) cover the original desktop and Android implementations.
 
 ## License
 
@@ -318,54 +166,3 @@ This project also embeds MIT-licensed **code** (not just format docs):
 - **Dani Huertas** ([dhuertas/DES](https://github.com/dhuertas/DES)) —
   the DES reference used to decrypt XZZPCB part-records (pure-Python
   fallback in `xzzpcb_parser.py` and the C fast path in `xzz_native.c`).
-
----
-
-## Experimental: repair walker (work in progress)
-
-> ⚠️ **Early-stage and not the focus of this repo.** The walker is folded
-> in here to keep it on the shared parser/renderer core, but it is
-> incomplete, lightly tested, and subject to change. Use the viewer for
-> anything you rely on. The former standalone `thermetery-repair-walker`
-> repository is being retired in favour of this one.
-
-`walker.py` layers a guided power-sequencing **repair walk** on top of
-the viewer's canvas: load a rules YAML and a schematic PDF, pick a
-chipset platform, and it steps you through which net to probe, where on
-the board, the voltage / resistance to expect, and what to investigate
-next based on the reading. An optional Claude / OpenAI / Ollama chat
-panel bundles the current step, selected component, and recent results
-into context.
-
-```
-pip install -r requirements-walker.txt
-python -m src.walker                                   # blank window; drag a board in
-python -m src.walker path/to/board.cad                 # opens a board; pick rules from the menu
-python -m src.walker rules.yaml board.cad <platform>   # full triple
-```
-
-The rules YAML is user-supplied (not bundled), structured roughly:
-
-```yaml
-platforms:
-  Intel 6X-7X:                      # the platform prefix you pass on the CLI
-    sections:
-      no_trigger:                   # failure mode this section covers
-        stages:
-          G3:                       # power stage
-            signals:
-              - net: VCCRTC
-                voltage: "2.8V-3.3V"
-                resistance: "~400Ω"
-                kind: critical_rail
-```
-
-`tools/convert_rules.py` can translate an `.xlsx` (sheet = platform) into this
-shape. `signal_match.py` fuzzy-matches canonical rule names (`VCCRTC`,
-`RSMRST#`) against decorated schematic/boardview net names;
-`schematic_text.py` indexes a vector-PDF schematic into a `signal →
-pages` lookup. The walker autosaves per-platform progress to
-`private/walker_state_*.json` and resumes on relaunch.
-
-Expect rough edges. Issues or breakage in the walker are not a
-regression in the viewer.

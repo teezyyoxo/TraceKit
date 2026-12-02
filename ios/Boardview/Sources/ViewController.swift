@@ -3,29 +3,55 @@ import WebKit
 import UniformTypeIdentifiers
 import os
 
-/// The single fullscreen screen of the app: a WKWebView hosting the shared
-/// JS renderer, plus the native file/folder pickers and the key dialog.
+/// The board workspace hosts the shared renderer and presents the native
+/// document pickers, library, annotation list, and key manager.
 /// Behavior mirrors the Android `MainActivity.kt` + `BoardviewBridge.kt`
-/// (docs/android_contract.md §4/§6); user-facing strings are kept verbatim.
+/// (docs/android_contract.md §4/§6).
 final class ViewController: UIViewController {
-    static let shellLog = Logger(subsystem: "com.thermetery.boardview", category: "Boardview")
-    static let jsLog = Logger(subsystem: "com.thermetery.boardview", category: "BoardviewJS")
-
-    private static let chromeColor = UIColor(red: 0x10 / 255.0, green: 0x14 / 255.0,
-                                             blue: 0x17 / 255.0, alpha: 1)  // board_background
+    static let shellLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "TraceKit", category: "TraceKit")
 
     private var webView: WKWebView!
+    private var webTrailing: NSLayoutConstraint!
+    private var webBottom: NSLayoutConstraint!
+    private var dockConstraints: [NSLayoutConstraint] = []
+    private var dockIsSideBySide: Bool?
+    private var schematicDock: UINavigationController?
+    private var probeRequest = UUID()
+    private var boardMarkup: BoardMarkupOverlay?
+    private var boardMarkupViewport: (side: String, frame: CGRect, projection: CGAffineTransform)?
+    private var wantsBoardMarkup = false
+    private var loadingPractice = false
+    private var rendererURL: URL?
     private var pageReady = false
     private var pendingJs: [String] = []
-    private var boardOpen = false
     private var tracesInFlight = false
     private var pickingFolder = false
+    private var savePickedBoard = false
+    private var pickedGroupID: UUID?
+    private weak var libraryScreen: LibraryViewController?
+    private var currentBoard: OpenBoard?
+    private var boardSaves: [UUID: [(Result<LibraryItem, Error>) -> Void]] = [:]
+    private static let cacheSessionID = UUID()
+    private var appearance = WorkspaceAppearance()
+
+    private struct OpenBoard {
+        let sessionID = UUID()
+        let file: URL
+        let name: String
+        let references: BoardReferenceIndex
+        var libraryID: UUID?
+    }
+
+    private struct BoardQuery {
+        let text: String
+        let aliases: [SchematicAlias]
+    }
 
     /// Open recent (RecentStore.swift; mirrors MainActivity's recentIo):
     /// list IO, bookmark resolution and copies run on this serial queue,
     /// never the main queue or the Python worker.
     private let recent = RecentStore()
-    private let recentQueue = DispatchQueue(label: "com.thermetery.boardview.recent",
+    private let recentQueue = DispatchQueue(label: "TraceKit.recent",
                                             qos: .userInitiated)
 
     private let maxKeyPrompts = 3           // mirrors viewer.py:_load_with_key_prompt
@@ -41,17 +67,41 @@ final class ViewController: UIViewController {
         var rememberFormat: String?
         /// Non-nil: record this source in the recent list on success.
         var origin: RecentStore.Origin? = nil
+        var libraryID: UUID? = nil
+        var saveToLibrary = false
+        var targetGroupID: UUID? = nil
+        var boardQuery: BoardQuery? = nil
+        var startTour = false
     }
 
     // The window.Android shim: injected at document start (before viewer.js
     // runs — it captures `hasAndroid` once at module load) so the renderer's
     // dev-harness never activates. Every method but appInfo() is
     // fire-and-forget on Android too; appInfo() is synchronous there, so
-    // here it returns a value baked in at document start. Console output
-    // is piped to the shell, replacing WebChromeClient.onConsoleMessage.
+    // here it returns a value baked in at document start. Renderer diagnostics
+    // stay in WebKit for local debugging because they can include board data.
     private static let bridgeShimJS = """
     (function () {
       function post(m) { try { window.webkit.messageHandlers.bridge.postMessage(m); } catch (e) {} }
+      window.TraceKit = {
+        openLibrary: function () { post({cmd: 'openLibrary'}); },
+        openPractice: function (tour) { post({cmd: 'openPractice', tour: tour}); },
+        openAppearance: function () { post({cmd: 'openAppearance'}); },
+        openBoardMarkup: function (boardID) { post({cmd: 'openBoardMarkup', boardID: boardID}); },
+        markupViewport: function (boardID, side, pose) {
+          post({cmd: 'markupViewport', boardID: boardID, side: side, pose: pose});
+        },
+        setRotationSnap: function (enabled) { post({cmd: 'setRotationSnap', enabled: enabled}); },
+        setPinLabels: function (enabled) { post({cmd: 'setPinLabels', enabled: enabled}); },
+        setInspectorDock: function (dock) { post({cmd: 'setInspectorDock', dock: dock}); },
+        openBoardNotes: function (boardID, target) {
+          post({cmd: 'openBoardNotes', boardID: boardID, target: target});
+        },
+        followSelection: function (boardID, kind, value, component, pin, manual) {
+          post({cmd: 'followSelection', boardID: boardID, kind: kind, value: value,
+                component: component, pin: pin, manual: manual});
+        }
+      };
       window.Android = {
         openFilePicker: function () { post({cmd: 'openFilePicker'}); },
         openFolderPicker: function () { post({cmd: 'openFolderPicker'}); },
@@ -64,30 +114,20 @@ final class ViewController: UIViewController {
         openRecent: function (id) { post({cmd: 'openRecent', id: String(id)}); },
         removeRecent: function (id) { post({cmd: 'removeRecent', id: String(id)}); },
         clearRecent: function () { post({cmd: 'clearRecent'}); },
-        log: function (msg) { post({cmd: 'log', msg: String(msg)}); }
+        log: function (msg) { console.debug(msg); }
       };
-      function pipe(level, args) {
-        post({cmd: 'console', level: level,
-              msg: Array.prototype.map.call(args, String).join(' ')});
-      }
-      var origLog = console.log, origWarn = console.warn, origError = console.error;
-      console.log = function () { pipe('log', arguments); origLog.apply(console, arguments); };
-      console.warn = function () { pipe('warn', arguments); origWarn.apply(console, arguments); };
-      console.error = function () { pipe('error', arguments); origError.apply(console, arguments); };
-      window.addEventListener('error', function (e) {
-        post({cmd: 'console', level: 'error',
-              msg: String(e.message) + ' (' + String(e.filename) + ':' + String(e.lineno) + ')'});
-      });
     })();
     """
 
-    /// `{version, build, platform, os}` for the About page, exposed to the
+    /// Product identity and build information for About, exposed to the
     /// shim's synchronous `Android.appInfo()` as a document-start global
     /// (WKScriptMessageHandler round trips are async).
     private static var appInfoJS: String {
         let info = Bundle.main.infoDictionary ?? [:]
         let device = UIDevice.current
         let payload: [String: String] = [
+            "name": info["CFBundleDisplayName"] as? String ?? "TraceKit",
+            "repoURL": repoURL,
             "version": info["CFBundleShortVersionString"] as? String ?? "",
             "build": info["CFBundleVersion"] as? String ?? "",
             "platform": "iOS",
@@ -105,7 +145,7 @@ final class ViewController: UIViewController {
     /// Only https URLs at or under the project repo leave the app (the
     /// About page's repo / license / report-an-issue links). Mirrors
     /// android AppInfo.isAllowedExternalUrl.
-    static let repoURL = "https://github.com/Thermetery-Technology-LLC/thermetery-boardview"
+    static let repoURL = "https://github.com/teezyyoxo/TraceKit"
 
     static func isAllowedExternalURL(_ url: String) -> Bool {
         guard url == repoURL || url.hasPrefix(repoURL + "/") || url.hasPrefix(repoURL + "?") else {
@@ -124,18 +164,23 @@ final class ViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = Self.chromeColor
+        applyNativeAppearance()
+        view.backgroundColor = .systemBackground
+        LibraryStore.shared.perform({ try $0.seedPracticeGroupIfNeeded() }) { result in
+            if case .failure = result { Self.shellLog.error("Could not seed the bundled practice group") }
+        }
 
         let config = WKWebViewConfiguration()
         config.userContentController.add(WeakScriptMessageHandler(self), name: "bridge")
         config.userContentController.addUserScript(WKUserScript(
-            source: Self.appInfoJS + Self.bridgeShimJS,
+            source: Self.appInfoJS + Self.bridgeShimJS
+                + "window.TraceKit.appearance = \(appearanceJSON);",
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
 
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
-        webView.backgroundColor = Self.chromeColor
-        webView.scrollView.backgroundColor = Self.chromeColor
+        webView.backgroundColor = .systemBackground
+        webView.scrollView.backgroundColor = .systemBackground
         webView.isOpaque = false
         // The renderer implements pan/pinch itself with Pointer Events on a
         // touch-action:none canvas; the scroll view's own gestures would
@@ -153,22 +198,50 @@ final class ViewController: UIViewController {
 
         webView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(webView)
+        webTrailing = webView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        webBottom = webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         NSLayoutConstraint.activate([
             webView.topAnchor.constraint(equalTo: view.topAnchor),
-            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            webBottom,
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            webTrailing,
         ])
 
         guard let webDir = Bundle.main.resourceURL?.appendingPathComponent("web") else {
             Self.shellLog.error("Missing web assets directory in bundle")
             return
         }
-        webView.loadFileURL(webDir.appendingPathComponent("viewer.html"),
-                            allowingReadAccessTo: webDir)
+        let rendererURL = webDir.appendingPathComponent("viewer.html")
+        self.rendererURL = rendererURL
+        webView.loadFileURL(rendererURL, allowingReadAccessTo: webDir)
     }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        layoutSchematicDock()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        applyNativeAppearance()
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        traitCollection.userInterfaceStyle == .dark ? .lightContent : .darkContent
+    }
+
+    private var appearanceJSON: String {
+        (try? JSONSerialization.data(withJSONObject: appearance.rendererSettings))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+
+    private func applyNativeAppearance() {
+        let theme = appearance.interfaceTheme
+        overrideUserInterfaceStyle = theme.style
+        view.window?.overrideUserInterfaceStyle = theme.style
+        view.window?.tintColor = theme.tint
+        setNeedsStatusBarAppearanceUpdate()
+    }
 
     // MARK: - JS plumbing (mirrors MainActivity.runJs + pendingJs queue)
 
@@ -195,13 +268,17 @@ final class ViewController: UIViewController {
     }
 
     private func postError(_ text: String) {
-        Self.shellLog.warning("Error -> renderer: \(text, privacy: .public)")
+        Self.shellLog.warning("Reported a boardview error to the renderer")
+        if let libraryScreen, libraryScreen.presenter.viewIfLoaded?.window != nil {
+            libraryScreen.presenter.showWorkspaceError(text)
+            return
+        }
         runJs("window.bv && bv.onError(\(jsQuote(text)));")
     }
 
     // MARK: - Incoming files
 
-    /// Entry point for "open with Boardview" (SceneDelegate). With
+    /// Entry point for "Open with TraceKit" (SceneDelegate). With
     /// LSSupportsOpeningDocumentsInPlace=false iOS hands us an app-local
     /// inbox copy; in-place URLs (e.g. drag & drop) need the security scope.
     func handleExternalOpen(url: URL, openInPlace: Bool) {
@@ -222,9 +299,26 @@ final class ViewController: UIViewController {
         RecentStore.safeFileName(name)
     }
 
-    private func boardsDir() -> URL {
+    private static var boardsRoot: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("boards", isDirectory: true)
+            .appendingPathComponent("TraceKit-board-sessions", isDirectory: true)
+    }
+
+    static func removeOldBoardSessions() {
+        let root = boardsRoot
+        let current = cacheSessionID.uuidString
+        DispatchQueue.global(qos: .utility).async {
+            let files = FileManager.default
+            guard let entries = try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
+            for entry in entries where UUID(uuidString: entry.lastPathComponent) != nil && entry.lastPathComponent != current {
+                try? files.removeItem(at: entry)
+            }
+        }
+    }
+
+    private func stagingDirectory() -> URL {
+        Self.boardsRoot.appendingPathComponent(Self.cacheSessionID.uuidString, isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
     }
 
     private func rememberedKeyFormat(forExtension ext: String) -> String? {
@@ -244,7 +338,7 @@ final class ViewController: UIViewController {
 
     /// copyItem through NSFileCoordinator, so an in-place document from a
     /// file provider (iCloud Drive, …) is downloaded / settled first.
-    private static func coordinatedCopy(from src: URL, to dest: URL) throws {
+    nonisolated static func coordinatedCopy(from src: URL, to dest: URL) throws {
         var coordinatorError: NSError?
         var copyError: Error?
         NSFileCoordinator(filePresenter: nil).coordinate(
@@ -262,11 +356,13 @@ final class ViewController: UIViewController {
 
     private func handleIncomingFile(url: URL, securityScoped: Bool, deleteOriginal: Bool,
                                     origin: RecentStore.Origin? = nil,
-                                    knownName: String? = nil) {
+                                    knownName: String? = nil, libraryID: UUID? = nil,
+                                    saveToLibrary: Bool = false, targetGroupID: UUID? = nil,
+                                    boardQuery: BoardQuery? = nil, startTour: Bool = false) {
         let displayName = knownName ?? (url.lastPathComponent.isEmpty ? "board" : url.lastPathComponent)
         let ext = (displayName as NSString).pathExtension.lowercased()
         if ext == "asc" {
-            showAscFolderHint(displayName: displayName)
+            showAscFolderHint(displayName: displayName, saveToLibrary: saveToLibrary, targetGroupID: targetGroupID)
             return
         }
         postStatus("Parsing \(displayName)…")
@@ -280,12 +376,11 @@ final class ViewController: UIViewController {
             }
             let source = bookmarked
             do {
-                let dir = boardsDir()
+                let dir = stagingDirectory()
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 // Keep the copy for the whole session — the lazy topology
                 // build re-reads the path later; never delete after parse.
                 let dest = dir.appendingPathComponent(sanitizeFileName(displayName))
-                try? FileManager.default.removeItem(at: dest)
                 if securityScoped {
                     try Self.coordinatedCopy(from: url, to: dest)
                 } else {
@@ -300,7 +395,9 @@ final class ViewController: UIViewController {
                     parseBoard(ParseAttempt(
                         file: dest, displayName: displayName, key: key,
                         promptsUsed: 0, triedRemembered: format != nil,
-                        rememberFormat: nil, origin: source))
+                        rememberFormat: nil, origin: source, libraryID: libraryID, saveToLibrary: saveToLibrary,
+                        targetGroupID: targetGroupID,
+                        boardQuery: boardQuery, startTour: startTour))
                 }
             } catch {
                 DispatchQueue.main.async { [self] in
@@ -316,7 +413,8 @@ final class ViewController: UIViewController {
     }
 
     private func handleIncomingTree(url: URL, origin: RecentStore.Origin? = nil,
-                                    knownName: String? = nil) {
+                                    knownName: String? = nil, libraryID: UUID? = nil,
+                                    saveToLibrary: Bool = false, targetGroupID: UUID? = nil, boardQuery: BoardQuery? = nil) {
         let dirName = knownName ??
             sanitizeFileName(url.lastPathComponent.isEmpty ? "board" : url.lastPathComponent)
         postStatus("Parsing \(dirName)…")
@@ -343,8 +441,7 @@ final class ViewController: UIViewController {
             }
             do {
                 // Fresh copy every pick — never mix stale and new members.
-                let dest = boardsDir().appendingPathComponent(dirName, isDirectory: true)
-                try? fm.removeItem(at: dest)
+                let dest = stagingDirectory().appendingPathComponent(sanitizeFileName(dirName), isDirectory: true)
                 try fm.createDirectory(at: dest, withIntermediateDirectories: true)
                 var copied = 0
                 let children = try fm.contentsOfDirectory(
@@ -355,7 +452,7 @@ final class ViewController: UIViewController {
                     guard values?.isRegularFile == true else { continue }
                     guard child.lastPathComponent.lowercased().hasSuffix(".asc") else { continue }
                     if let size = values?.fileSize, Int64(size) > maxAscMemberBytes {
-                        Self.shellLog.warning("Skipping oversized .asc member \(child.lastPathComponent, privacy: .public)")
+                        Self.shellLog.warning("Skipping oversized .asc member")
                         continue
                     }
                     // Coordinated, so a reopened folder on a file provider
@@ -380,7 +477,8 @@ final class ViewController: UIViewController {
                     parseBoard(ParseAttempt(
                         file: dest, displayName: dirName, key: nil,
                         promptsUsed: 0, triedRemembered: true, rememberFormat: nil,
-                        origin: source))
+                        origin: source, libraryID: libraryID, saveToLibrary: saveToLibrary,
+                        targetGroupID: targetGroupID, boardQuery: boardQuery))
                 }
             } catch {
                 DispatchQueue.main.async { [self] in
@@ -395,16 +493,17 @@ final class ViewController: UIViewController {
         }
     }
 
-    private func showAscFolderHint(displayName: String) {
+    private func showAscFolderHint(displayName: String, saveToLibrary: Bool, targetGroupID: UUID?) {
         let alert = UIAlertController(
             title: "Pick the board folder",
             message: "\(displayName) is one member of an eM-Test Expert ICT set — the board is the whole folder (parts/pins/nails/format/nets .asc together). Pick the folder that contains it.",
             preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Pick folder", style: .default) { [weak self] _ in
-            self?.launchFolderPicker()
+            self?.launchFolderPicker(saveToLibrary: saveToLibrary, targetGroupID: targetGroupID,
+                                     from: self?.libraryScreen?.presenter)
         })
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        present(alert, animated: true)
+        (libraryScreen?.presenter ?? self).present(alert, animated: true)
     }
 
     // MARK: - Parse flow (mirrors MainActivity.parseBoard/handleParseResult)
@@ -427,10 +526,33 @@ final class ViewController: UIViewController {
             if let format = attempt.rememberFormat, let key = attempt.key {
                 KeyVault.save(format, key: key)
             }
-            boardOpen = true
+            let components = (json["components"] as? [[String: Any]] ?? []).compactMap { $0["ref"] as? String }
+            let references = BoardReferenceIndex(components: Set(components), nets: Set(json["nets"] as? [String] ?? []))
+            let opened = OpenBoard(file: attempt.file, name: attempt.displayName,
+                                   references: references, libraryID: attempt.libraryID)
+            closeSchematicDock()
+            removeBoardMarkup()
+            currentBoard = opened
+            if let libraryID = opened.libraryID { connectBoardMarkup(to: libraryID) }
             tracesInFlight = false
-            runJs("window.bv && bv.onBoard(\(raw));")
+            let boardID = jsQuote(opened.sessionID.uuidString)
+            runJs("if (window.bv) { bv.onBoard(\(raw)); bv.setWorkspaceBoard(\(boardID)); }")
+            if attempt.startTour { runJs("window.bv?.startTour();") }
+            if attempt.saveToLibrary {
+                saveToLibrary(opened, targetGroupID: attempt.targetGroupID) { [weak self] result in
+                    guard let self, self.currentBoard?.sessionID == opened.sessionID else { return }
+                    switch result {
+                    case .success(let item): self.libraryScreen?.boardOpened(item.id)
+                    case .failure:
+                        self.postError("The board opened but could not be saved to the library.")
+                        self.libraryScreen?.boardOpened(nil)
+                    }
+                }
+            } else {
+                libraryScreen?.boardOpened(opened.libraryID)
+            }
             postStatus("")
+            if let query = attempt.boardQuery { resolveBoardQuery(query, on: opened) }
             if let origin = attempt.origin {
                 let format = (json["meta"] as? [String: Any])?["format"] as? String ?? ""
                 let name = attempt.displayName
@@ -534,13 +656,13 @@ final class ViewController: UIViewController {
         alert.addAction(UIAlertAction(title: "Open", style: .default) { _ in submit(false) })
         alert.addAction(UIAlertAction(title: "Open and Remember", style: .default) { _ in submit(true) })
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in onGiveUp() })
-        present(alert, animated: true)
+        (libraryScreen?.presenter ?? self).present(alert, animated: true)
     }
 
     // MARK: - Traces
 
     private func requestTraces() {
-        if !boardOpen {
+        guard let requestedBoard = currentBoard?.sessionID else {
             postError("Open a board first.")
             return
         }
@@ -548,7 +670,7 @@ final class ViewController: UIViewController {
         tracesInFlight = true
         postStatus("Building topology…")
         PythonRuntime.shared.call("load_traces") { [weak self] raw in
-            guard let self else { return }
+            guard let self, self.currentBoard?.sessionID == requestedBoard else { return }
             self.tracesInFlight = false
             defer { self.postStatus("") }
             guard let data = raw.data(using: .utf8),
@@ -647,13 +769,13 @@ final class ViewController: UIViewController {
     /// offer to forget it (it may only be temporarily away, e.g. an
     /// unreachable file provider, so it is not dropped silently).
     private func recentUnavailable(id: String, name: String) {
-        postError("Can't reopen \(name): it was moved or deleted, or Boardview no longer has access to it.")
+        postError("Can't reopen \(name): it was moved or deleted, or TraceKit no longer has access to it.")
         postStatus("")
         requestRecentList()   // refresh the "unavailable" marks
         guard presentedViewController == nil else { return }   // the toast still shows
         let alert = UIAlertController(
             title: "Board unavailable",
-            message: "\(name) can't be opened — it was moved or deleted, or Boardview's access to it was revoked.\n\nRemove it from Recent?",
+            message: "\(name) can't be opened — it was moved or deleted, or TraceKit's access to it was revoked.\n\nRemove it from Recent?",
             preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Keep", style: .cancel))
         alert.addAction(UIAlertAction(title: "Remove", style: .destructive) { [weak self] _ in
@@ -664,7 +786,7 @@ final class ViewController: UIViewController {
 
     // MARK: - Pickers / secondary screens
 
-    private func launchFilePicker() {
+    private func launchFilePicker(saveToLibrary: Bool = false, targetGroupID: UUID? = nil, from presenter: UIViewController? = nil) {
         // Android passes MIME */* and lets the parser decide; same here.
         // Opened in place (asCopy: false) so the pick can be bookmarked for
         // Open recent; handleIncomingFile copies it under the security scope.
@@ -672,15 +794,19 @@ final class ViewController: UIViewController {
         picker.delegate = self
         picker.allowsMultipleSelection = false
         pickingFolder = false
-        present(picker, animated: true)
+        savePickedBoard = saveToLibrary
+        pickedGroupID = targetGroupID
+        (presenter ?? self).present(picker, animated: true)
     }
 
-    private func launchFolderPicker() {
+    private func launchFolderPicker(saveToLibrary: Bool = false, targetGroupID: UUID? = nil, from presenter: UIViewController? = nil) {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
         picker.delegate = self
         picker.allowsMultipleSelection = false
         pickingFolder = true
-        present(picker, animated: true)
+        savePickedBoard = saveToLibrary
+        pickedGroupID = targetGroupID
+        (presenter ?? self).present(picker, animated: true)
     }
 
     private func launchKeyManager() {
@@ -690,15 +816,424 @@ final class ViewController: UIViewController {
     }
 }
 
+// MARK: - TraceKit workspace
+
+extension ViewController {
+    private func openPractice(startTour: Bool) {
+        guard !loadingPractice, presentedViewController == nil else { return }
+        boardMarkup?.setEditing(false)
+        loadingPractice = true
+        LibraryStore.shared.perform({ store in
+            let item = try store.practiceGroup()
+            return (item, try store.asset(item))
+        }) { [weak self] result in
+            guard let self else { return }
+            self.loadingPractice = false
+            switch result {
+            case .success(let (item, url)):
+                self.handleIncomingFile(url: url, securityScoped: false, deleteOriginal: false,
+                                        knownName: item.name, libraryID: item.id, startTour: startTour)
+            case .failure:
+                self.postError("The practice files could not be added to the Library.")
+            }
+        }
+    }
+
+    private func openLibrary() {
+        guard presentedViewController == nil else { return }
+        boardMarkup?.setEditing(false)
+        closeSchematicDock()
+        let library = LibraryViewController(canSaveBoard: currentBoard.map { $0.libraryID == nil } ?? false,
+                                            theme: appearance.interfaceTheme, activeBoardID: currentBoard?.libraryID)
+        libraryScreen = library
+        library.onImportBoard = { [weak self] folder, groupID, presenter in
+            if folder {
+                self?.launchFolderPicker(saveToLibrary: true, targetGroupID: groupID, from: presenter)
+            } else {
+                self?.launchFilePicker(saveToLibrary: true, targetGroupID: groupID, from: presenter)
+            }
+        }
+        library.onOpenBoard = { [weak self] item, url, query in
+            self?.openLibraryBoard(item, at: url, query: query)
+        }
+        library.onSaveBoard = { [weak self] done in
+            guard let self, let board = self.currentBoard else { done(false); return }
+            self.saveToLibrary(board) { result in
+                if case .success = result { done(true) } else { done(false) }
+            }
+        }
+        library.onDelete = { [weak self] id in
+            if self?.currentBoard?.libraryID == id {
+                self?.currentBoard?.libraryID = nil
+                self?.removeBoardMarkup(resetViewport: false)
+            }
+        }
+        present(LibraryOverlayViewController(library: library, theme: appearance.interfaceTheme), animated: true)
+    }
+
+    private func openLibraryBoard(_ item: LibraryItem, at url: URL, query: String?) {
+        let lookup = query.map { BoardQuery(text: $0, aliases: item.schematicAliases ?? []) }
+        if let lookup, let currentBoard, currentBoard.libraryID == item.id {
+            resolveBoardQuery(lookup, on: currentBoard)
+            libraryScreen?.boardOpened(item.id)
+        } else if item.kind == .boardFolder {
+            handleIncomingTree(url: url, knownName: item.name, libraryID: item.id, boardQuery: lookup)
+        } else {
+            handleIncomingFile(url: url, securityScoped: false, deleteOriginal: false,
+                               knownName: item.name, libraryID: item.id, boardQuery: lookup)
+        }
+    }
+
+    private func resolveBoardQuery(_ query: BoardQuery, on opened: OpenBoard) {
+        let matches = opened.references.matches(query.text, aliases: query.aliases)
+        func show(_ identifier: BoardIdentifier) {
+            let target = LibraryNote.Target(
+                reference: identifier.kind == .component ? identifier.value : nil,
+                net: identifier.kind == .net ? identifier.value : nil)
+            showBoardNote(target, sessionID: opened.sessionID)
+        }
+        switch matches.count {
+        case 0:
+            postError("No board component or net matches \(query.text).")
+        case 1:
+            // Queue after onBoard has drawn the new board.
+            DispatchQueue.main.async { [weak self] in
+                guard self?.currentBoard?.sessionID == opened.sessionID else { return }
+                show(matches[0])
+            }
+        default:
+            let alert = UIAlertController(title: "Choose a Board Match", message: query.text, preferredStyle: .alert)
+            for match in matches {
+                alert.addAction(UIAlertAction(title: match.description, style: .default) { _ in show(match) })
+            }
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            (libraryScreen?.presenter ?? self).present(alert, animated: true)
+        }
+    }
+
+    private func followBoardSelection(_ identifier: BoardIdentifier, component: String?, pin: String?, manual: Bool) {
+        guard let opened = currentBoard, opened.references.contains(identifier), presentedViewController == nil else { return }
+        guard let boardID = opened.libraryID else {
+            if manual { showWorkspaceError("Save this board to the library and pair a schematic in its board group.") }
+            return
+        }
+        let fallback = component.map { BoardIdentifier(kind: .component, value: $0) }
+            .flatMap { opened.references.contains($0) ? $0 : nil }
+        if let schematic = schematicDock?.topViewController as? SchematicViewController {
+            schematic.follow(identifier, component: fallback, pin: pin)
+            return
+        }
+        let request = UUID()
+        probeRequest = request
+        LibraryStore.shared.perform({ store -> (LibraryItem, LibraryItem, URL)? in
+            let board = try store.item(boardID)
+            guard let schematicID = board.schematicID else { return nil }
+            let item = try store.item(schematicID)
+            return (board, item, try store.asset(item))
+        }) { [weak self] result in
+            guard let self, self.probeRequest == request, self.presentedViewController == nil,
+                  self.currentBoard?.sessionID == opened.sessionID else { return }
+            guard case .success(let (board, item, source)?) = result else {
+                if manual {
+                    let message: String
+                    if case .failure = result {
+                        message = "This board group’s schematic could not be opened."
+                    } else {
+                        message = "Pair a schematic from this board’s group in the library."
+                    }
+                    self.showWorkspaceError(message)
+                }
+                return
+            }
+            let schematic = SchematicViewController(item: item, source: source, board: board)
+            schematic.follow(identifier, component: fallback, pin: pin)
+            schematic.onTapLabel = { [weak self, weak schematic] label in
+                guard let self, let schematic, self.currentBoard?.sessionID == opened.sessionID,
+                      opened.references.matches(label, aliases: schematic.aliases).count == 1 else { return false }
+                self.resolveBoardQuery(BoardQuery(text: label, aliases: schematic.aliases), on: opened)
+                return true
+            }
+            schematic.onShowOnBoard = { [weak self, weak schematic] label in
+                guard let self, let schematic, self.currentBoard?.sessionID == opened.sessionID else { return }
+                self.resolveBoardQuery(BoardQuery(text: label, aliases: schematic.aliases), on: opened)
+            }
+            schematic.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+                self?.closeSchematicDock()
+            })
+            schematic.navigationItem.leftBarButtonItem?.accessibilityLabel = "Close Schematic"
+            let dock = UINavigationController(rootViewController: schematic)
+            self.schematicDock = dock
+            self.addChild(dock)
+            dock.view.translatesAutoresizingMaskIntoConstraints = false
+            self.view.addSubview(dock.view)
+            self.layoutSchematicDock()
+            dock.didMove(toParent: self)
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    private func layoutSchematicDock() {
+        guard let dock = schematicDock else { return }
+        let sideBySide = view.bounds.width >= 820
+        guard sideBySide != dockIsSideBySide else { return }
+        dockIsSideBySide = sideBySide
+        NSLayoutConstraint.deactivate(dockConstraints + [webTrailing, webBottom])
+        let pane = dock.view!
+        dockConstraints = [
+            pane.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            pane.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ]
+        if sideBySide {
+            webTrailing = webView.trailingAnchor.constraint(equalTo: pane.leadingAnchor)
+            webBottom = webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            dockConstraints += [
+                pane.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.40),
+                pane.topAnchor.constraint(equalTo: view.topAnchor)
+            ]
+        } else {
+            webTrailing = webView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+            webBottom = webView.bottomAnchor.constraint(equalTo: pane.topAnchor)
+            dockConstraints += [
+                pane.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                pane.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: 0.48)
+            ]
+        }
+        NSLayoutConstraint.activate(dockConstraints + [webTrailing, webBottom])
+    }
+
+    private func closeSchematicDock() {
+        probeRequest = UUID()
+        guard let dock = schematicDock else { return }
+        NSLayoutConstraint.deactivate(dockConstraints + [webTrailing, webBottom])
+        dockConstraints = []
+        dock.willMove(toParent: nil)
+        dock.view.removeFromSuperview()
+        dock.removeFromParent()
+        schematicDock = nil
+        dockIsSideBySide = nil
+        webTrailing = webView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        webBottom = webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        NSLayoutConstraint.activate([webTrailing, webBottom])
+    }
+
+    private func saveToLibrary(_ board: OpenBoard, targetGroupID: UUID? = nil,
+                               completion: @escaping (Result<LibraryItem, Error>) -> Void) {
+        if let id = board.libraryID {
+            LibraryStore.shared.perform({ try $0.item(id) }, completion: completion)
+            return
+        }
+        let id = board.sessionID
+        if boardSaves[id] != nil {
+            boardSaves[id]?.append(completion)
+            return
+        }
+        boardSaves[id] = [completion]
+        LibraryStore.shared.perform({ store in
+            let kind: LibraryItem.Kind = board.file.hasDirectoryPath ? .boardFolder : .board
+            let copy: (URL) throws -> Void = { destination in
+                try FileManager.default.copyItem(at: board.file, to: destination)
+            }
+            if let targetGroupID {
+                return try store.attachBoard(to: targetGroupID, name: board.name, kind: kind, copy: copy)
+            }
+            return try store.add(name: board.name, kind: kind, copy: copy)
+        }) { [weak self] result in
+            guard let self else { return }
+            if case .success(let item) = result, self.currentBoard?.sessionID == id {
+                self.currentBoard?.libraryID = item.id
+                self.connectBoardMarkup(to: item.id)
+            }
+            let completions = self.boardSaves.removeValue(forKey: id) ?? []
+            for finish in completions { finish(result) }
+        }
+    }
+
+    private func openBoardNotes(_ target: LibraryNote.Target) {
+        guard let board = currentBoard, presentedViewController == nil else { return }
+        boardMarkup?.setEditing(false)
+        let showNotes: () -> Void = { [weak self] in
+            self?.saveToLibrary(board) { [weak self] result in
+                guard let self, self.currentBoard?.sessionID == board.sessionID,
+                      self.presentedViewController == nil else { return }
+                switch result {
+                case .success(let item):
+                    let list = AnnotationListViewController(item: item, target: target, onUpdate: { _ in },
+                                                            onShow: { [weak self] target in
+                        self?.showBoardNote(target, sessionID: board.sessionID)
+                    })
+                    let nav = UINavigationController(rootViewController: list)
+                    nav.modalPresentationStyle = .formSheet
+                    self.present(nav, animated: true)
+                case .failure:
+                    self.showWorkspaceError("This board could not be saved to the library.")
+                }
+            }
+        }
+        if board.libraryID != nil || boardSaves[board.sessionID] != nil {
+            showNotes()
+        } else {
+            let alert = UIAlertController(title: "Save Board to Library?",
+                                          message: "Board annotations are stored with a local library copy.",
+                                          preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            alert.addAction(UIAlertAction(title: "Save and Continue", style: .default) { _ in
+                showNotes()
+            })
+            present(alert, animated: true)
+        }
+    }
+
+    private func showBoardNote(_ target: LibraryNote.Target, sessionID: UUID) {
+        guard currentBoard?.sessionID == sessionID, pageReady,
+              let data = try? JSONEncoder().encode(target),
+              let arguments = try? JSONSerialization.jsonObject(with: data) else { return }
+        webView.callAsyncJavaScript("window.bv?.showBoardNote(boardID, target)",
+                                    arguments: ["boardID": sessionID.uuidString, "target": arguments],
+                                    in: nil, in: .page, completionHandler: nil)
+    }
+
+    private func openAppearance() {
+        guard presentedViewController == nil else { return }
+        boardMarkup?.setEditing(false)
+        let settings = AppearanceViewController(appearance: appearance) { [weak self] appearance in
+            guard let self else { return }
+            self.appearance = appearance
+            appearance.save()
+            self.applyNativeAppearance()
+            self.runJs("window.bv && bv.setAppearance(\(self.appearanceJSON));")
+        }
+        let nav = UINavigationController(rootViewController: settings)
+        nav.modalPresentationStyle = .formSheet
+        present(nav, animated: true)
+    }
+
+    private func connectBoardMarkup(to itemID: UUID) {
+        guard boardMarkup == nil else { return }
+        let markup = MarkupDocument(itemID: itemID)
+        let overlay = BoardMarkupOverlay(markup: markup, presenter: self)
+        boardMarkup = overlay
+        view.insertSubview(overlay, aboveSubview: webView)
+        updateBoardMarkupFrame()
+        markup.load { [weak self, weak overlay] loaded in
+            guard let self, let overlay, self.boardMarkup === overlay else { return }
+            if !loaded {
+                self.removeBoardMarkup(resetViewport: false)
+                return
+            }
+            self.updateBoardMarkupFrame()
+            if self.wantsBoardMarkup { overlay.setEditing(true) }
+            self.wantsBoardMarkup = false
+        }
+    }
+
+    private func removeBoardMarkup(resetViewport: Bool = true) {
+        boardMarkup?.setEditing(false)
+        boardMarkup?.removeFromSuperview()
+        boardMarkup = nil
+        if resetViewport { boardMarkupViewport = nil }
+        wantsBoardMarkup = false
+    }
+
+    private func openBoardMarkup() {
+        guard let board = currentBoard, presentedViewController == nil else { return }
+        if let boardMarkup {
+            if boardMarkup.markup.ready { boardMarkup.setEditing(true) }
+            else { wantsBoardMarkup = true }
+            return
+        }
+        let start: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.wantsBoardMarkup = true
+            self.saveToLibrary(board) { [weak self] result in
+                guard let self, self.currentBoard?.sessionID == board.sessionID else { return }
+                switch result {
+                case .success(let item): self.connectBoardMarkup(to: item.id)
+                case .failure:
+                    self.wantsBoardMarkup = false
+                    self.showWorkspaceError("Save the board to the library to keep its markup.")
+                }
+            }
+        }
+        if board.libraryID != nil {
+            start()
+        } else {
+            let alert = UIAlertController(title: "Save Board to Library?", message: "Markup is saved with the board’s local library copy.", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            alert.addAction(UIAlertAction(title: "Save and Mark Up", style: .default) { _ in start() })
+            present(alert, animated: true)
+        }
+    }
+
+    private func updateBoardMarkupFrame() {
+        guard let pose = boardMarkupViewport else { return }
+        boardMarkup?.show(pose.side, in: webView.convert(pose.frame, to: view), projection: pose.projection)
+    }
+
+    private func setBoardMarkupViewport(_ raw: [Double], side: Int) {
+        guard raw.count == 10, raw.allSatisfy(\.isFinite), raw[8] > 0, raw[9] >= 0 else { return }
+        let matrix = CGAffineTransform(a: raw[0], b: raw[1], c: raw[2], d: raw[3], tx: raw[4], ty: raw[5])
+        guard abs(matrix.a * matrix.d - matrix.b * matrix.c) > 1e-12 else { return }
+        boardMarkupViewport = (side == 1 ? "bottom" : "top",
+                               CGRect(x: raw[6], y: raw[7], width: raw[8], height: raw[9]), matrix)
+        updateBoardMarkupFrame()
+    }
+}
+
 // MARK: - WKScriptMessageHandler (the window.Android side)
 
 extension ViewController: WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
         guard message.name == "bridge",
+              message.frameInfo.isMainFrame,
+              let rendererURL,
+              message.frameInfo.request.url?.standardizedFileURL == rendererURL.standardizedFileURL,
               let body = message.body as? [String: Any],
               let cmd = body["cmd"] as? String else { return }
         switch cmd {
+        case "openLibrary":
+            openLibrary()
+        case "openPractice":
+            openPractice(startTour: body["tour"] as? Bool == true)
+        case "openAppearance":
+            openAppearance()
+        case "openBoardMarkup":
+            if let boardID = body["boardID"] as? String, currentBoard?.sessionID.uuidString == boardID {
+                openBoardMarkup()
+            }
+        case "markupViewport":
+            if let boardID = body["boardID"] as? String, currentBoard?.sessionID.uuidString == boardID,
+               let side = body["side"] as? Int, let raw = body["pose"] as? [Double] {
+                setBoardMarkupViewport(raw, side: side)
+            }
+        case "setRotationSnap":
+            if let enabled = body["enabled"] as? Bool {
+                appearance.snapRotation = enabled
+                appearance.save()
+            }
+        case "setPinLabels":
+            if let enabled = body["enabled"] as? Bool {
+                appearance.pinLabels = enabled
+                appearance.save()
+            }
+        case "setInspectorDock":
+            if let name = body["dock"] as? String, let dock = WorkspaceAppearance.InspectorDock(rawValue: name) {
+                appearance.inspectorDock = dock
+                appearance.save()
+            }
+        case "openBoardNotes":
+            if let boardID = body["boardID"] as? String, currentBoard?.sessionID.uuidString == boardID,
+               let target = body["target"] as? [String: String] {
+                openBoardNotes(LibraryNote.Target(reference: target["reference"], pin: target["pin"], net: target["net"]))
+            }
+        case "followSelection":
+            if let boardID = body["boardID"] as? String, currentBoard?.sessionID.uuidString == boardID,
+               let rawKind = body["kind"] as? String, let kind = BoardIdentifier.Kind(rawValue: rawKind),
+               let text = body["value"] as? String, !text.isEmpty {
+                followBoardSelection(BoardIdentifier(kind: kind, value: text),
+                                     component: body["component"] as? String, pin: body["pin"] as? String,
+                                     manual: body["manual"] as? Bool == true)
+            }
         case "openFilePicker":
             launchFilePicker()
         case "openFolderPicker":
@@ -722,16 +1257,7 @@ extension ViewController: WKScriptMessageHandler {
             if Self.isAllowedExternalURL(raw), let url = URL(string: raw) {
                 UIApplication.shared.open(url)
             } else {
-                Self.jsLog.error("openUrl refused: \(raw, privacy: .public)")
-            }
-        case "log":
-            Self.jsLog.info("\(body["msg"] as? String ?? "", privacy: .public)")
-        case "console":
-            let text = "\(body["msg"] as? String ?? "")"
-            if (body["level"] as? String) == "error" {
-                Self.jsLog.error("\(text, privacy: .public)")
-            } else {
-                Self.jsLog.info("\(text, privacy: .public)")
+                Self.shellLog.error("Refused an external URL")
             }
         default:
             break
@@ -742,6 +1268,17 @@ extension ViewController: WKScriptMessageHandler {
 // MARK: - WKNavigationDelegate (pageReady gate)
 
 extension ViewController: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard navigationAction.targetFrame?.isMainFrame == true,
+              let rendererURL,
+              navigationAction.request.url?.standardizedFileURL == rendererURL.standardizedFileURL else {
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // WKWebView re-creates scroll gestures on navigation; keep them off.
         webView.scrollView.pinchGestureRecognizer?.isEnabled = false
@@ -763,15 +1300,19 @@ extension ViewController: UIDocumentPickerDelegate {
                         didPickDocumentsAt urls: [URL]) {
         guard let url = urls.first else { return }
         let path = url.standardizedFileURL.path
+        let saveToLibrary = savePickedBoard
+        let groupID = pickedGroupID
+        savePickedBoard = false
+        pickedGroupID = nil
         if pickingFolder {
             handleIncomingTree(url: url, origin: RecentStore.Origin(
-                kind: RecentStore.kindFolder, sourcePath: path))
+                kind: RecentStore.kindFolder, sourcePath: path), saveToLibrary: saveToLibrary, targetGroupID: groupID)
         } else {
             // asCopy:false hands us the security-scoped original: stage a
             // copy into caches/boards and bookmark it for Open recent.
             handleIncomingFile(url: url, securityScoped: true, deleteOriginal: false,
                                origin: RecentStore.Origin(kind: RecentStore.kindFile,
-                                                          sourcePath: path))
+                                                          sourcePath: path), saveToLibrary: saveToLibrary, targetGroupID: groupID)
         }
     }
 }

@@ -1,8 +1,10 @@
-"""About-page identity stays in sync across desktop, renderer and shells."""
+"""About-page identity for the desktop, Android, and iOS products."""
+import plistlib
 import re
 import unittest
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from xml.etree import ElementTree
 
 from src import app_info
 
@@ -24,9 +26,29 @@ class VersionSyncTest(unittest.TestCase):
                       _read("android/app/build.gradle.kts"))
         self.assertEqual(m.group(1), app_info.__version__)
 
-    def test_ios_marketing_version(self):
-        m = re.search(r'MARKETING_VERSION:\s*"([^"]+)"', _read("ios/project.yml"))
-        self.assertEqual(m.group(1), app_info.__version__)
+    def test_ios_has_independent_product_and_signing(self):
+        spec = _read("ios/project.yml")
+        configuration = _read("ios/Config/TraceKit.xcconfig")
+        info = plistlib.loads((ROOT / "ios/Boardview/Info.plist").read_bytes())
+        self.assertRegex(spec, r'(?m)^name: TraceKit$')
+        self.assertIn("PRODUCT_BUNDLE_IDENTIFIER: $(TRACEKIT_BUNDLE_IDENTIFIER)", spec)
+        self.assertIn("TRACEKIT_BUNDLE_IDENTIFIER = io.github.teezyyoxo.tracekit", configuration)
+        self.assertRegex(spec, r'(?m)^ +MARKETING_VERSION: "\d+\.\d+\.\d+"$')
+        self.assertRegex(spec, r'(?m)^ +CURRENT_PROJECT_VERSION: "[1-9]\d*"$')
+        self.assertEqual(info["CFBundleDisplayName"], "TraceKit")
+        self.assertNotIn("DEVELOPMENT_TEAM", spec)
+        self.assertNotIn("ITSEncryptionExportComplianceCode", info)
+
+    def test_xcode_workspace_exposes_shared_runnable_scheme(self):
+        workspace = ElementTree.parse(ROOT / "TraceKit.xcworkspace/contents.xcworkspacedata")
+        self.assertEqual(workspace.find("FileRef").get("location"), "group:ios/TraceKit.xcodeproj")
+        project = ROOT / "ios/TraceKit.xcodeproj"
+        scheme = ElementTree.parse(project / "xcshareddata/xcschemes/TraceKit.xcscheme")
+        self.assertEqual(
+            scheme.find("LaunchAction/BuildableProductRunnable/BuildableReference").get("BuildableName"),
+            "TraceKit.app",
+        )
+        self.assertIn("AppDelegate.swift in Sources", (project / "project.pbxproj").read_text())
 
 
 class IdentitySyncTest(unittest.TestCase):
@@ -34,8 +56,10 @@ class IdentitySyncTest(unittest.TestCase):
         js = (ASSETS / "viewer.js").read_text(encoding="utf-8")
         self.assertIn(f'var REPO_URL = "{app_info.REPO_URL}";', js)
         self.assertIn(f'var APP_NAME = "{app_info.APP_NAME}";', js)
-        self.assertIn('ISSUES_NEW_URL = REPO_URL + "/issues/new"', js)
-        self.assertIn('LICENSE_URL = REPO_URL + "/blob/main/LICENSE"', js)
+        self.assertIn('aboutName = aboutInfo.name || APP_NAME', js)
+        self.assertIn('aboutRepo = aboutInfo.repoURL || REPO_URL', js)
+        self.assertIn('ISSUES_NEW_URL = aboutRepo + "/issues/new"', js)
+        self.assertIn('LICENSE_URL = aboutRepo + "/blob/main/LICENSE"', js)
         year_holder = re.search(r"Copyright (?:\\u00A9|©) (\d{4}) ([^\"]+)\"", js)
         self.assertIsNotNone(year_holder)
         self.assertIn(f"{year_holder.group(1)} {year_holder.group(2)}",
@@ -45,7 +69,8 @@ class IdentitySyncTest(unittest.TestCase):
         kt = _read("android/app/src/main/java/com/thermetery/boardview/AppInfo.kt")
         self.assertIn(f'REPO_URL = "{app_info.REPO_URL}"', kt)
         swift = _read("ios/Boardview/Sources/ViewController.swift")
-        self.assertIn(f'repoURL = "{app_info.REPO_URL}"', swift)
+        self.assertIn('repoURL = "https://github.com/teezyyoxo/TraceKit"', swift)
+        self.assertIn('"repoURL": repoURL', swift)
 
     def test_license_file_is_lgpl3(self):
         self.assertIn("GNU LESSER GENERAL PUBLIC LICENSE", _read("LICENSE"))

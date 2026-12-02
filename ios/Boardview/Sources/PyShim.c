@@ -122,7 +122,8 @@ char *bv_py_call(const char *func, const char *arg1, const char *arg2) {
 
 done:
     if (out == NULL) {
-        PyErr_Print();
+        // A parser exception can contain imported data or a private path.
+        PyErr_Clear();
     }
     Py_XDECREF(result);
     Py_XDECREF(callable);

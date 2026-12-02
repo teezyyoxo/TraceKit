@@ -175,9 +175,9 @@ class _Chip:
     # all resolve correctly with the canonical rule).
     chip_class: int
     # Packed Pascal-string slots starting at after-Pascal +45 (after the
-    # 0x01 sentinel at +44). 100 % of T480 chips carry all 5; the agent
-    # report calls these "device value / tolerance / tolerance-dup /
-    # footprint name / part code". Slot 0 == "*" for ICs (placeholder),
+    # 0x01 sentinel at +44). The five T480 slots are device value,
+    # tolerance, repeated tolerance, footprint name, and part code.
+    # Slot 0 == "*" for ICs (placeholder),
     # actual value (e.g. "10K", "0.01") for passives.
     device_value: str   # slot 0 — passive value or "*" for ICs
     tolerance: str      # slot 1 — tolerance %
@@ -1012,7 +1012,7 @@ def _build_pad_index(data: bytes) -> Dict[Tuple[int, int], int]:
     """Scan the entire file for 19-byte pad records and return
     ``{(world_Y, world_X) -> net_id}``.
 
-    Layer pad record (per agent-confirmed Compal layout):
+    Compal layer pad record:
         +0..+1   2 zero bytes  (record sentinel)
         +2       1 byte         pad-shape enum (0=plain SMD, 1=variant,
                                 2=through-hole/via, 5=BGA annular ring,

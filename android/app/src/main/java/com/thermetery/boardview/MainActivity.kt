@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Single fullscreen-WebView activity hosting the JS renderer
- * (assets/viewer.html, owned by the renderer agent). Implements the shell
+ * (assets/viewer.html). Implements the shell
  * side of the contract (docs/android_contract.md §4 and §6):
  *
  *  - `window.Android` bridge: openFilePicker / loadTraces / log

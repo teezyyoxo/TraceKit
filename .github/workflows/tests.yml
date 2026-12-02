@@ -49,3 +49,21 @@ jobs:
 
       - name: Run tests
         run: python -m pytest tests/ -q
+
+  build-ios:
+    name: iOS unsigned compile
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v6
+      - name: Fetch dependencies
+        run: ./fetch_deps.sh
+      - name: Compile device app
+        run: |
+          xcodebuild -workspace ../TraceKit.xcworkspace -scheme TraceKit \
+            -configuration Release -destination generic/platform=iOS \
+            -derivedDataPath "$RUNNER_TEMP/tracekit-build" \
+            CODE_SIGNING_ALLOWED=NO build

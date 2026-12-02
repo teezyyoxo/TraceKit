@@ -1,68 +1,21 @@
-# Thermetery Boardview — Privacy Policy
+# TraceKit privacy policy
 
-*Effective: November 17, 2026*
+TraceKit processes boardview files on your iPhone or iPad. It has no accounts, advertising, tracking, analytics, or app-operated data collection or sync.
 
-Thermetery Technology LLC ("we") publishes Thermetery Boardview ("the app")
-for iPhone and iPad. This policy explains how the app handles information.
+## Files and recent boards
 
-## We collect no data
+The app uses a private cache copy to parse a board or an ASC folder. iOS can purge this cache. The source file may live in a Files provider, which can require its own network connection to supply the file.
 
-The app does not collect, store on our servers, share, or sell any personal
-or usage information. It has no accounts, no analytics, no advertising, no
-tracking, and no third-party SDKs.
+The Library keeps its own copies of saved boards and imported PDFs in Application Support. Group names, pairings, PDF aliases, text annotations, and PencilKit drawings are stored alongside those copies. TraceKit searches and highlights PDF text on the device and preserves the imported PDF. The library is excluded from device backups and persists through updates that retain the app's data. Deleting an entry removes its library copy, notes, and drawings. Deleting the app removes its library.
 
-## No network access
-
-The app does not connect to the internet. All parsing and rendering of board
-files happens on your device.
-
-## Files you open
-
-When you open a boardview file, the app copies it into its own private
-storage on your device so it can read it. These copies never leave your
-device. iOS may delete them when it needs space, and they are removed when
-you delete the app.
-
-## Recent boards
-
-To offer "Open recent", the app keeps a list of up to 10 boards you opened
-successfully: the file or folder name, its board format, when you last
-opened it, and a reference that lets the app reopen it (a bookmark to the
-original file or folder). When a board came from another app and cannot be
-reopened in place, the app keeps its own private copy of it instead (at
-most 256 MB in total). The list and these copies stay in the app's private
-storage on your device, are excluded from iCloud and device backups, and
-never leave your device. "Clear recent" deletes the list and the copies;
-removing an entry deletes its copy; deleting the app removes everything.
+Open Recent keeps up to ten successful opens. The list stores the file or folder name, format, last-opened time, and a bookmark to the source when possible. When a Files hand-off cannot be bookmarked, the app may keep a private copy, up to 256 MiB total. The recent list and retained copies are excluded from device backup. Remove a recent entry to delete its retained copy, or use Clear Recent to remove all entries. Deleting the app removes its private data. Files you place directly in its Documents folder are managed by iOS and remain subject to your device's backup settings.
 
 ## Decryption keys
 
-If you choose to remember a key for an encrypted format, it is saved as a
-file in the app's private storage on your device. It is excluded from iCloud
-and device backups, and you can clear it at any time from the app's key
-manager. The app ships with no keys.
+TraceKit ships with no keys. The app stores a key in its private Application Support directory only if you choose to remember it. Remembered keys are excluded from device backup and can be cleared in the key manager.
 
-## Apple
+## Network and external links
 
-If you have chosen to share crash reports and analytics with app developers
-in your device settings, Apple may provide us with anonymized crash data.
-That sharing is controlled by Apple and by you, not by the app.
+The parser and bundled viewer work offline. About links open GitHub in your system browser when selected. The Report an Issue link includes the app version, device and OS description, and the board format when one is open. Keep repair documents, images, and keys out of public reports. Apple and your Files providers handle data under their own policies.
 
-## Children
-
-The app collects no data from anyone, including children under 13.
-
-## Open source
-
-The app's source code is available under LGPL-3.0-or-later at
-<https://github.com/Thermetery-Technology-LLC/thermetery-boardview>, so
-anyone can verify these statements.
-
-## Changes
-
-If the app's data practices change, we will update this policy and its
-effective date before the change ships.
-
-## Contact
-
-jiacheng@thermetery.com
+See the [TraceKit repository](https://github.com/teezyyoxo/TraceKit) for the source and to report a privacy issue.
