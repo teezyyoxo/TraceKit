@@ -27,7 +27,7 @@ final class RecentStore {
     static let kindFile = "file"
     static let kindFolder = "folder"
 
-    private static let log = Logger(subsystem: "com.thermetery.boardview", category: "BoardviewRecent")
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "TraceKit", category: "TraceKitRecent")
 
     struct Entry: Codable {
         var id: String
@@ -190,7 +190,7 @@ final class RecentStore {
             if origin.fromCopy, let old = existing, let reuse = copyURL(old) {
                 copy = reuse.lastPathComponent
             } else if size > Self.copyBudgetBytes {
-                Self.log.info("Not keeping \(name, privacy: .public) in recent: over the copy budget")
+                Self.log.info("Skipping a recent copy that exceeds the storage budget")
                 return existing
             } else if let made = makeCopy(id: id, name: name, parsed: parsed) {
                 copy = made
@@ -256,7 +256,7 @@ final class RecentStore {
             try fm.copyItem(at: parsed, to: dir.appendingPathComponent(safeName))
             return safeName
         } catch {
-            Self.log.warning("Could not keep a recent copy of \(name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            Self.log.warning("Could not keep a recent board copy")
             try? fm.removeItem(at: dir)
             return nil
         }
@@ -305,7 +305,7 @@ final class RecentStore {
             try data.write(to: listURL, options: .atomic)
             excludeFromBackup(listURL)
         } catch {
-            Self.log.warning("Could not save recent.json: \(error.localizedDescription, privacy: .public)")
+            Self.log.warning("Could not save the recent board list")
         }
     }
 }

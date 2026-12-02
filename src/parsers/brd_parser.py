@@ -2,8 +2,7 @@
 # Copyright (C) 2026 Thermetery Technology LLC
 
 """
-Parse the ASCII boardview formats maintained and documented by
-OpenBoardView — BRD2 (modern) and the legacy Allegro-style BRD —
+Parse BRD2 and plain or encoded Landrex-style BRD
 into a BoardModel compatible with gencad_parser. Independent Python
 implementation; format details cross-referenced against BRDFile.cpp
 and BRD2File.cpp at github.com/OpenBoardView/OpenBoardView (see
@@ -17,7 +16,7 @@ BRD2 sections (most common today):
     PINS:   <num_pins>          → <x> <y> <netid> <side>
     NAILS:  <num_nails>         → <probe> <x> <y> <netid> <is_top>
 
-Legacy BRD sections:
+Legacy BRD sections (some files use format, Pins1, and Pins2):
     str_length: ...
     var_data:   <num_format> <num_parts> <num_pins> <num_nails>
     Format:     <num_format lines of "x y">
@@ -51,13 +50,36 @@ from typing import Dict, List, Tuple
 from .gencad_parser import BoardModel, Component, Shape
 
 
+_ENCODED_HEADER = b"\x23\xe2\x63\x28"
+_LEGACY_DECODE = bytes(
+    value if value in (0, 10, 13) else (0xFF ^ ((value << 2) | (value >> 6))) & 0xFF
+    for value in range(256)
+)
+
+
+def sniff(head: bytes, text: str) -> bool:
+    return (
+        head.startswith(_ENCODED_HEADER)
+        or "BRDOUT:" in text
+        or ("var_data:" in text and "format:" in text.lower())
+    )
+
+
 def parse(path: Path) -> BoardModel:
-    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    data = Path(path).read_bytes()
+    encoded = data.startswith(_ENCODED_HEADER)
+    if encoded:
+        data = data.translate(_LEGACY_DECODE)
+    text = data.decode("utf-8", errors="replace")
     head = text[:8000]
     if "BRDOUT:" in head and ("NETS:" in head or "PARTS:" in head):
         return _parse_brd2(text)
-    if "var_data:" in head and "Format:" in head:
-        return _parse_brd_legacy(text)
+    if "var_data:" in head and "format:" in head.lower():
+        model = _parse_brd_legacy(text)
+        if model.components:
+            return model
+    if encoded:
+        raise ValueError("Encoded BRD is incomplete or has an unreadable parts table")
     raise ValueError(
         f"{path.name}: not recognised as BRD2 or legacy BRD "
         "(missing 'BRDOUT:' / 'var_data:' markers)"
@@ -92,6 +114,21 @@ def _split_brd2_sections(text: str) -> Dict[str, List[str]]:
 def _parse_brd2(text: str) -> BoardModel:
     model = BoardModel()
     sections = _split_brd2_sections(text)
+
+    outline: List[Tuple[float, float]] = []
+    for line in sections.get("BRDOUT", []):
+        coordinates = line.split()
+        if len(coordinates) != 2:
+            continue
+        try:
+            x, y = (float(int(value)) for value in coordinates)
+        except ValueError:
+            continue
+        outline.append((x, y))
+    if len(outline) >= 2:
+        if len(outline) >= 3 and outline[0] != outline[-1]:
+            outline.append(outline[0])
+        model.outline_segments = [outline]
 
     # ---- NETS: id -> name ----
     nets_by_id: Dict[int, str] = {}
@@ -254,7 +291,10 @@ def _detect_pin_anchor_convention(
 # Legacy BRD (Allegro-style)
 # --------------------------------------------------------------------------
 
-_LEGACY_HEADERS = {"str_length", "var_data", "Format", "Parts", "Pins", "Nails"}
+_LEGACY_HEADERS = {
+    "str_length": "str_length", "var_data": "var_data", "format": "format",
+    "parts": "parts", "pins1": "parts", "pins": "pins", "pins2": "pins", "nails": "nails",
+}
 
 
 def _parse_brd_legacy(text: str) -> BoardModel:
@@ -267,24 +307,33 @@ def _parse_brd_legacy(text: str) -> BoardModel:
     parts_raw: List[Tuple[str, int, int]] = []  # name, type_layer, end_of_pins
     pins_raw: List[Tuple[float, float, int, int, str]] = []
     nails_raw: List[Tuple[int, str]] = []  # probe, net_name (for back-fill)
+    outline: List[Tuple[float, float]] = []
 
     for raw in text.splitlines():
         s = raw.strip()
         if not s or s.startswith("#") or s.startswith("//"):
             continue
-        head = s.split(":", 1)[0]
-        if head in _LEGACY_HEADERS:
-            section = head
+        head, colon, _ = s.partition(":")
+        header = _LEGACY_HEADERS.get(head.lower()) if colon else None
+        if header is not None:
+            section = header
             continue
 
-        if section == "Parts":
+        if section == "format":
+            toks = s.split()
+            if len(toks) >= 2:
+                try:
+                    outline.append((float(int(toks[0])), float(int(toks[1]))))
+                except ValueError:
+                    pass
+        elif section == "parts":
             toks = s.split()
             if len(toks) >= 3:
                 try:
                     parts_raw.append((toks[0], int(toks[1]), int(toks[2])))
                 except ValueError:
                     pass
-        elif section == "Pins":
+        elif section == "pins":
             toks = s.split()
             if len(toks) >= 4:
                 try:
@@ -294,7 +343,7 @@ def _parse_brd_legacy(text: str) -> BoardModel:
                     pins_raw.append((x, y, probe, part_id, net))
                 except ValueError:
                     pass
-        elif section == "Nails":
+        elif section == "nails":
             toks = s.split()
             if len(toks) >= 5:
                 try:
@@ -313,7 +362,7 @@ def _parse_brd_legacy(text: str) -> BoardModel:
 
     prev_eop = 0
     for name, type_layer, eop in parts_raw:
-        eop_clamped = min(eop, len(pins_raw))
+        eop_clamped = max(prev_eop, min(eop, len(pins_raw)))
         my_pins = pins_raw[prev_eop:eop_clamped]
         prev_eop = eop_clamped
 
@@ -331,8 +380,9 @@ def _parse_brd_legacy(text: str) -> BoardModel:
             xmin = ymin = -1.0
             xmax = ymax = 1.0
 
-        # type_layer bit 4 (0x10) = bottom side in OpenBoardView's BRDFile.cpp
-        layer = "BOTTOM" if (type_layer & 0x10) else "TOP"
+        # Legacy tables use 2 for bottom through-hole parts and 8 or higher
+        # for bottom SMD parts. Top variants include 1 and flags 4 through 7.
+        layer = "BOTTOM" if type_layer == 2 or type_layer >= 8 else "TOP"
 
         shape_name = f"_brd_{name}"
         shape = Shape(name=shape_name)
@@ -350,6 +400,8 @@ def _parse_brd_legacy(text: str) -> BoardModel:
         )
         model.components[name] = comp
 
+    if len(outline) >= 2:
+        model.outline_segments = [outline]
     return model
 
 

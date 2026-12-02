@@ -7,7 +7,7 @@ content sniffing as a fallback) and returns a common BoardModel.
 
 Supported today:
   .cad                 — GENCAD 1.4 (Mentor / Teradyne)            full
-  .brd .brd2 .bv       — OpenBoardView ASCII (BRD2 modern, legacy) full
+  .brd .brd2 .bv       — BRD2 and plain or encoded legacy BRD     full
   .tvw                 — Teboview                                  full
                          (components, positions, per-chip pins, and
                          pin↔net mapping via the 38-byte pad records
@@ -42,6 +42,7 @@ from typing import Callable, Optional, Tuple, Union
 from .gencad_parser import BoardModel, Component, Shape
 from .gencad_parser import parse as _parse_gencad
 from .brd_parser import parse as _parse_brd
+from .brd_parser import sniff as _sniff_brd
 from .tvw_parser import parse as _parse_tvw
 from .fz_parser import parse as _parse_fz, FZKeyError
 from .xzzpcb_parser import parse as _parse_xzzpcb
@@ -85,8 +86,7 @@ FORMATS: Tuple[FormatSpec, ...] = (
     ),
     FormatSpec(
         "brd", (".brd", ".brd2", ".bv"), lambda p: _parse_brd(p),
-        sniff=lambda _head, text: ("BRDOUT:" in text
-                                   or ("var_data:" in text and "Format:" in text)),
+        sniff=_sniff_brd,
     ),
     FormatSpec("tvw", (".tvw",), lambda p: _parse_tvw(p)),
     FormatSpec("fz", (".fz",), lambda p, **kw: _parse_fz(p, **kw), accepts_key=True),

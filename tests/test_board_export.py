@@ -1,10 +1,36 @@
 import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import board_export
 from src.parsers.gencad_parser import BoardModel, Component
+
+
+# Original ASCII BRD2 data with the start-of-pins convention used by some Apple
+# dumps. The coordinates, identifiers and connectivity are synthetic.
+SYNTHETIC_BRD = """\
+BRDOUT: 6 1200 800
+0 0
+1200 0
+1200 800
+900 800
+900 710
+0 800
+NETS: 2
+1 TEST_RAIL
+2 TEST_RAIL_SENSE
+PARTS: 2
+U7000 100 100 400 350 0 1
+U70001 800 450 1100 700 2 2
+PINS: 4
+180 180 1 1
+320 270 2 1
+880 530 1 2
+1020 620 0 2
+NAILS: 0
+"""
 
 
 class _CountingShape:
@@ -18,6 +44,53 @@ class _CountingShape:
 
 
 class BoardExportTests(unittest.TestCase):
+    @mock.patch.object(board_export, "_STATE", {})
+    def test_encoded_legacy_board_exports_sections_nets_and_both_sides(self):
+        board = (
+            "str_length:\r\n0\r\nvar_data:\r\n3 2 2 0\r\nformat:\r\n"
+            "0 0\r\n600 800\r\n0 0\r\nPins1:\r\nC100 5 1\r\nR200 10 2\r\n"
+            "Pins2:\r\n100 120 0 1 TEST_RAIL\r\n200 300 0 2 TEST_RAIL\r\nNails:\r\n"
+        ).encode("ascii")
+        # Invert the encoding to make an independent synthetic input fixture.
+        encode = bytes(
+            b if b in (0, 10, 13) else (((b ^ 255) >> 2) | ((b ^ 255) << 6)) & 255
+            for b in range(256)
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "encoded.brd"
+            path.write_bytes(board.translate(encode))
+            exported = json.loads(board_export.open_board(str(path)))
+        self.assertTrue(exported["ok"])
+        self.assertEqual(exported["meta"]["bbox"], [0, 0, 600, 800])
+        self.assertEqual(exported["outline"], [[[0, 0], [600, 800], [0, 0]]])
+        self.assertEqual(exported["nets"], ["TEST_RAIL"])
+        self.assertEqual([(p["ref"], p["layer"], p["pins"][0]["net"]) for p in exported["components"]],
+                         [("C100", 0, 0), ("R200", 1, 0)])
+
+    @mock.patch.object(board_export, "_STATE", {})
+    def test_ascii_brd_export_through_public_entry_point(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "TraceKit-Synthetic.brd"
+            path.write_text(SYNTHETIC_BRD, encoding="ascii")
+            exported = json.loads(board_export.open_board(str(path)))
+            path.write_text("Invalid synthetic board\n", encoding="ascii")
+            rejected = json.loads(board_export.open_board(str(path)))
+
+        self.assertTrue(exported["ok"])
+        self.assertEqual(exported["meta"]["format"], "brd")
+        self.assertEqual(exported["meta"]["bbox"], [0, 0, 1200, 800])
+        self.assertEqual(exported["outline"], [
+            [[0, 0], [1200, 0], [1200, 800], [900, 800], [900, 710], [0, 800], [0, 0]]
+        ])
+        self.assertEqual(exported["nets"], ["TEST_RAIL", "TEST_RAIL_SENSE"])
+        self.assertEqual(
+            [(part["ref"], part["layer"], [pin["net"] for pin in part["pins"]])
+             for part in exported["components"]],
+            [("U7000", 0, [0, 1]), ("U70001", 1, [0, -1])],
+        )
+        self.assertFalse(rejected["ok"])
+        self.assertEqual(rejected["error"], "parse_error")
+
     def test_units_per_mm_streams_component_bounds(self):
         # Asserted through the payload so the test pins the live inline
         # heuristic in _open_board, not a parallel copy.

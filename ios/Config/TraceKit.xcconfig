@@ -1,0 +1,4 @@
+TRACEKIT_BUNDLE_IDENTIFIER = io.github.teezyyoxo.tracekit
+
+// Optional local development team and bundle identifier overrides.
+#include? "Signing.local.xcconfig"

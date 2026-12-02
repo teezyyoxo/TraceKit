@@ -63,8 +63,8 @@ class BridgeParityTest(unittest.TestCase):
         self.assertEqual(swift_shim_methods(), contract_methods())
 
     def test_ios_handles_every_async_method(self):
-        # appInfo() is answered inside the shim (a document-start global).
-        missing = contract_methods() - {"appInfo"} - swift_handled_commands()
+        # The shim handles appInfo() and keeps log() in the WebKit console.
+        missing = contract_methods() - {"appInfo", "log"} - swift_handled_commands()
         self.assertFalse(missing, f"no userContentController case for {sorted(missing)}")
 
     def test_renderer_only_calls_contract_methods(self):
@@ -131,7 +131,7 @@ class RecentLimitsTest(unittest.TestCase):
         swift = re.search(r"copyBudgetBytes: Int64 = (\d+) \* 1024 \* 1024",
                           _read(SWIFT_DIR / "RecentStore.swift")).group(1)
         self.assertEqual(kt, swift)
-        self.assertIn(f"{kt} MB", _read(ROOT / "privacy.md"))
+        self.assertIn(f"{kt} MiB", _read(ROOT / "privacy.md"))
 
 
 if __name__ == "__main__":

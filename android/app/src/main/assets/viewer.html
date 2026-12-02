@@ -11,8 +11,11 @@
 <canvas id="bv-canvas"></canvas>
 
 <div id="bv-toolbar">
+  <div id="bv-controls">
   <div id="bv-btnstrip">
     <button id="bv-btn-open"   type="button" title="Open board">Open</button>
+    <button id="bv-pin-labels" class="hidden" type="button" aria-pressed="false"
+            title="Show pin names and numbers as you zoom in">Pin Labels</button>
     <button id="bv-btn-opendir" type="button" title="Open ICT folder (.asc set)">Folder</button>
     <button id="bv-btn-layer"  type="button" title="Cycle layer">ALL</button>
     <button id="bv-btn-traces" type="button" title="Toggle traces">Traces</button>
@@ -27,6 +30,19 @@
     <button id="bv-btn-recent" class="hidden" type="button" title="Open recent" aria-haspopup="dialog">Recent</button>
     <button id="bv-btn-keys"   type="button" title="Decryption keys">Keys</button>
     <button id="bv-btn-about"  type="button" title="About, license, report an issue">About</button>
+  </div>
+  <div id="bv-workspace" class="hidden">
+    <button id="bv-flip" type="button" aria-label="Flip board. TOP side shown" disabled>
+      <span>Flip</span><strong id="bv-flip-side">Top</strong>
+    </button>
+    <button id="bv-rotation-snap" class="on" type="button" aria-label="Rotation Snap" aria-pressed="true"
+            title="Snap two-finger rotation to 90°">Snap <span class="bv-snap-lock" aria-hidden="true"></span></button>
+    <button id="bv-library" type="button">Library</button>
+    <button id="bv-board-notes" type="button" disabled>Notes</button>
+    <button id="bv-board-markup" type="button" disabled>Markup</button>
+    <button id="bv-appearance" type="button">Appearance</button>
+    <button id="bv-help" type="button" aria-haspopup="dialog">Help</button>
+  </div>
   </div>
   <input  id="bv-search" type="search"
           placeholder="Search ref / net…" autocomplete="off" autocapitalize="off"
@@ -54,6 +70,14 @@
       </div>
       <div id="bv-panel-desc" class="hidden"></div>
     </div>
+    <label id="bv-dock-control" class="hidden">
+      Dock
+      <select id="bv-panel-dock" aria-label="Inspector position">
+        <option value="bottom">Bottom</option>
+        <option value="left">Left</option>
+        <option value="right">Right</option>
+      </select>
+    </label>
     <button id="bv-panel-min" type="button" title="Minimize" aria-label="Minimize panel">&#9662;</button>
     <button id="bv-panel-close" type="button" title="Close">&#10005;</button>
   </div>
@@ -61,6 +85,7 @@
     <button id="bv-tab-pins" class="bv-tab on" type="button">Pins</button>
     <button id="bv-tab-net"  class="bv-tab"    type="button">Net</button>
     <button id="bv-tab-info" class="bv-tab hidden" type="button">Info</button>
+    <button id="bv-pdf-references" class="bv-tab hidden" type="button">PDF References</button>
   </div>
   <div id="bv-panel-body">
     <div id="bv-panel-pins"></div>
@@ -74,6 +99,35 @@
   <span id="bv-reopen-arrow">&#9652;</span>
   <span id="bv-reopen-name"></span>
 </button>
+
+<div id="bv-guide" class="hidden" role="dialog" aria-modal="true" aria-labelledby="bv-guide-title">
+  <section id="bv-guide-card">
+    <button id="bv-guide-close" class="bv-learn-close" type="button" aria-label="Close quick start">×</button>
+    <h1 id="bv-guide-title">TraceKit Quick Start</h1>
+    <p>Use the paired practice board and schematic to follow a signal across the board.</p>
+    <div class="bv-learn-actions">
+      <button id="bv-practice" type="button">Open Practice Board</button>
+      <button id="bv-start-tour" type="button">Start Tour</button>
+    </div>
+    <ol>
+      <li><strong>Find a part or a pin.</strong> Tap a part to see its pins. Search for a component such as R1 or a net such as LED_A.</li>
+      <li><strong>Follow a connection.</strong> Select a pin to see every pin on its net. Tap a row to jump there, including to the other side.</li>
+      <li><strong>Read the schematic.</strong> A paired PDF highlights the selected net or component. Tap a matching label in the PDF to jump back.</li>
+      <li><strong>Arrange the workspace.</strong> Use Dock in the inspector to choose Left, Right, or Bottom. Turn on Pin Labels and zoom in to read individual pads.</li>
+      <li><strong>Add your own files.</strong> Create a board group in Library, add a board file, and import or pair its schematic.</li>
+    </ol>
+  </section>
+</div>
+
+<aside id="bv-tour" class="hidden" aria-labelledby="bv-tour-title">
+  <button id="bv-tour-close" class="bv-learn-close" type="button" aria-label="End tour">×</button>
+  <h2 id="bv-tour-title"></h2>
+  <p id="bv-tour-copy" aria-live="polite"></p>
+  <div class="bv-learn-actions">
+    <button id="bv-tour-back" type="button">Back</button>
+    <button id="bv-tour-next" type="button">Next</button>
+  </div>
+</aside>
 
 <div id="bv-about" class="hidden" role="dialog" aria-modal="true" aria-labelledby="bv-about-title">
   <div id="bv-about-card">
@@ -112,6 +166,9 @@
       <button class="bv-recent-clear" type="button">Clear recent</button>
     </div>
     <div class="bv-recent-list" role="list"></div>
+    <div id="bv-home-learning" class="bv-learn-actions hidden">
+      <button id="bv-home-help" type="button" aria-haspopup="dialog">Quick Start</button>
+    </div>
   </div>
 </div>
 

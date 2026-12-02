@@ -8,6 +8,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     ) -> Bool {
         // Python starts at process launch on its worker queue, mirroring
         // BoardviewApplication.onCreate — later parse calls queue behind it.
+        ViewController.removeOldBoardSessions()
         PythonRuntime.shared.start()
         return true
     }
@@ -38,7 +39,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
-    // "Open with Boardview" from the Files app / share sheet — the iOS
+    // "Open with TraceKit" from the Files app / share sheet — the iOS
     // equivalent of the Android ACTION_VIEW intent filters.
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         handle(urlContexts: URLContexts)
