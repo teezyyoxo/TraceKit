@@ -11,6 +11,7 @@ the real shape."""
 import json
 import unittest
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 # numpy is an optional dependency of the codebase; the numpy-fast-path
@@ -300,6 +301,29 @@ class LoadTracesTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertTrue(result["synthetic"])
         self.assertEqual(result["segments"]["net"], [0])
+
+    def test_practice_board_exports_cross_side_ratsnest_pairs_in_endpoint_order(self):
+        path = Path(__file__).resolve().parents[1] / "ios" / "Practice" / "LED Practice Board.brd"
+        board = json.loads(board_export.open_board(str(path)))
+        legacy = json.loads(board_export.load_traces())
+        self.assertNotIn("dashed", legacy["segments"])
+        result = json.loads(board_export.load_traces("both-sides"))
+        self.assertTrue(result["synthetic"])
+        segments = result["segments"]
+        cross_side = [i for i, dashed in enumerate(segments["dashed"]) if dashed]
+        self.assertGreaterEqual(len(cross_side), 2)
+        self.assertEqual(len(cross_side) % 2, 0)
+        pin_side = {(round(pin["x"]), round(pin["y"]), pin["net"]): part["layer"]
+                    for part in board["components"] for pin in part["pins"]}
+        for first, second in zip(cross_side[::2], cross_side[1::2]):
+            self.assertEqual(second, first + 1)
+            for name in ("x1", "y1", "x2", "y2", "net"):
+                self.assertEqual(segments[name][first], segments[name][second])
+            net = segments["net"][first]
+            self.assertEqual(segments["layer"][first],
+                             pin_side[segments["x1"][first], segments["y1"][first], net])
+            self.assertEqual(segments["layer"][second],
+                             pin_side[segments["x2"][second], segments["y2"][second], net])
 
 
 if __name__ == "__main__":

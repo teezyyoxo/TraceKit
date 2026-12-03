@@ -1,5 +1,6 @@
 import PDFKit
 import UIKit
+import Vision
 
 final class SchematicViewController: UIViewController, UIGestureRecognizerDelegate {
     private struct PinReference: Equatable {
@@ -8,12 +9,23 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
         let name: String
     }
 
+    private struct ReferenceHit {
+        let page: PDFPage
+        let bounds: CGRect
+        let label: String
+        let selection: PDFSelection?
+        let distance: CGFloat
+    }
+
     private var item: LibraryItem
     private var board: LibraryItem?
     private var reference: BoardIdentifier?
     private var fallback: BoardIdentifier?
     private let source: URL
     private let pdf = PDFView()
+    private let dockHandle = UIButton(type: .system)
+    private var dockSwipes: [UISwipeGestureRecognizer] = []
+    private var dockDirection: UISwipeGestureRecognizer.Direction = .down
     private let pageLabel = UILabel()
     private let referenceLabel = UILabel()
     private let previousButton = UIButton(type: .system)
@@ -25,16 +37,19 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
     private let markupToolbar = MarkupToolbar()
     private var markupPages: PDFMarkupPages?
     private var markers: [(PDFPage, PDFAnnotation)] = []
-    private var matches: [PDFSelection] = []
+    private var matches: [ReferenceHit] = []
+    private var recognizedHighlights: [(PDFPage, PDFAnnotation)] = []
     private var matchIndex = 0
     private var searchID = UUID()
     private var tappedText: String?
     private var pageText: [Int: NSString] = [:]
+    private var ocrOperation: Operation?
+    private var tapOperation: Operation?
     private var searchedReference: BoardIdentifier?
     private var isSearching = false
-    private var nearestHit: (index: Int, distance: CGFloat)?
     var onShowOnBoard: ((String) -> Void)?
     var onTapLabel: ((String) -> Bool)?
+    var onDismissDock: (() -> Void)?
     var aliases: [SchematicAlias] { board?.schematicAliases ?? [] }
 
     init(item: LibraryItem, source: URL, board: LibraryItem? = nil) {
@@ -95,8 +110,27 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
         nextButton.isEnabled = false
         view.addSubview(pdf)
         view.addSubview(footer)
+        let pdfTop: NSLayoutYAxisAnchor
+        if onDismissDock != nil {
+            dockHandle.translatesAutoresizingMaskIntoConstraints = false
+            dockHandle.accessibilityLabel = "Hide Schematic"
+            dockHandle.accessibilityHint = "Swipe this handle toward the edge of the screen to hide the schematic."
+            dockHandle.addTarget(self, action: #selector(dismissDock), for: .touchUpInside)
+            view.addSubview(dockHandle)
+            installDockGestures(on: dockHandle)
+            setDockDirection(dockDirection)
+            NSLayoutConstraint.activate([
+                dockHandle.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+                dockHandle.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                dockHandle.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                dockHandle.heightAnchor.constraint(equalToConstant: 28)
+            ])
+            pdfTop = dockHandle.bottomAnchor
+        } else {
+            pdfTop = view.safeAreaLayoutGuide.topAnchor
+        }
         NSLayoutConstraint.activate([
-            pdf.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            pdf.topAnchor.constraint(equalTo: pdfTop),
             pdf.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             pdf.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             pdf.bottomAnchor.constraint(equalTo: footer.topAnchor),
@@ -128,6 +162,31 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
             pageLabel.text = "Schematic unavailable"
             navigationItem.rightBarButtonItem?.isEnabled = false
         }
+    }
+
+    func installDockGestures(on header: UIView) {
+        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(dismissDock))
+        swipe.direction = dockDirection
+        header.addGestureRecognizer(swipe)
+        dockSwipes.append(swipe)
+    }
+
+    func setDockDirection(_ direction: UISwipeGestureRecognizer.Direction) {
+        dockDirection = direction
+        dockSwipes.forEach { $0.direction = direction }
+        let symbol = direction == .right ? "chevron.right" : "chevron.down"
+        dockHandle.setImage(UIImage(systemName: symbol), for: .normal)
+    }
+
+    @objc private func dismissDock() {
+        onDismissDock?()
+    }
+
+    func closeDockPreview() {
+        searchID = UUID()
+        ocrOperation?.cancel()
+        tapOperation?.cancel()
+        setMarkupEditing(false)
     }
 
     func follow(_ identifier: BoardIdentifier, component: BoardIdentifier?, pin: String?) {
@@ -188,28 +247,54 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
     }
 
     @objc private func tapPDF(_ gesture: UITapGestureRecognizer) {
-        guard markupPages?.editing != true else { return }
+        guard markupPages?.editing != true, let document = pdf.document,
+              let page = pdf.page(for: gesture.location(in: pdf), nearest: false) else { return }
+        tapOperation?.cancel()
         let location = gesture.location(in: pdf)
+        let point = pdf.convert(location, to: page)
         tappedText = nil
-        if let page = pdf.page(for: location, nearest: false), let text = page.string {
-            let point = pdf.convert(location, to: page)
+        if let text = page.string {
             let index = page.characterIndex(at: point)
-            tappedText = SchematicText.token(at: index, in: text as NSString)
-            if let label = tappedText, onTapLabel?(label) == true {
-                searchID = UUID()
-                isSearching = false
-                reference = nil
-                linkedPin = nil
-                updateReferenceControls()
-                referenceLabel.text = "\(label) · Shown on board"
-                referenceLabel.isHidden = false
-                if let range = SchematicText.matches(in: text as NSString, terms: [label])
-                    .first(where: { NSLocationInRange(index, $0) }), let hit = page.selection(for: range) {
-                    hit.color = UIColor.systemYellow.withAlphaComponent(0.65)
-                    pdf.highlightedSelections = [hit]
-                }
-                pdf.clearSelection()
+            if let label = SchematicText.token(at: index, in: text as NSString),
+               let range = SchematicText.matches(in: text as NSString, terms: [label])
+                .first(where: { NSLocationInRange(index, $0) }), let selection = page.selection(for: range),
+               selection.bounds(for: page).insetBy(dx: -2, dy: -2).contains(point) {
+                let hit = ReferenceHit(page: page, bounds: selection.bounds(for: page), label: label,
+                                       selection: selection, distance: .infinity)
+                selectPDFLabel(hit)
+                return
             }
+        }
+        updateBoardButton()
+        let index = document.index(for: page)
+        guard index < document.pageCount else { return }
+        let margin = min(10, 6 / max(pdf.scaleFactor, 0.1))
+        tapOperation = SchematicOCR.recognize(source, page: index) { [weak self, weak page] labels in
+            guard let self, let page, self.markupPages?.editing != true else { return }
+            let candidates = labels.filter { $0.bounds.insetBy(dx: -margin, dy: -margin).contains(point) }
+            guard let label = candidates.min(by: {
+                let left = $0.bounds, right = $1.bounds
+                if left.contains(point) != right.contains(point) { return left.contains(point) }
+                return left.width * left.height < right.width * right.height
+            }) else { return }
+            self.selectPDFLabel(ReferenceHit(page: page, bounds: label.bounds, label: label.text,
+                                             selection: nil, distance: .infinity))
+        }
+    }
+
+    private func selectPDFLabel(_ hit: ReferenceHit) {
+        tappedText = hit.label
+        if onTapLabel?(hit.label) == true {
+            searchID = UUID()
+            ocrOperation?.cancel()
+            isSearching = false
+            reference = nil
+            linkedPin = nil
+            updateReferenceControls()
+            referenceLabel.text = "\(hit.label) · Shown on board"
+            referenceLabel.isHidden = false
+            showHighlights([hit])
+            pdf.clearSelection()
         }
         updateBoardButton()
     }
@@ -260,6 +345,8 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
         guard #available(iOS 16.0, *), let markupPages, editing != markupPages.editing else { return }
         if editing {
             searchID = UUID()
+            ocrOperation?.cancel()
+            tapOperation?.cancel()
             isSearching = false
         }
         pdf.isInMarkupMode = editing
@@ -285,13 +372,14 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
 
     private func loadReferences() {
         guard let reference, let document = pdf.document else { return }
+        ocrOperation?.cancel()
+        tapOperation?.cancel()
         matches.removeAll()
-        pdf.highlightedSelections = nil
+        showHighlights([])
         pdf.clearSelection()
         tappedText = nil
         updateBoardButton()
         matchIndex = 0
-        nearestHit = nil
         searchID = UUID()
         referenceLabel.text = "Finding \(reference.value)…"
         previousButton.isEnabled = false
@@ -315,36 +403,74 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
         DispatchQueue.main.async { [weak self] in
             guard let self, self.searchID == search else { return }
             if self.matches.count >= 500 || index >= document.pageCount {
-                self.finishReferences()
+                if self.matches.isEmpty {
+                    let current = self.pdf.currentPage.map(document.index(for:)) ?? 0
+                    let pages = (0..<document.pageCount).filter { (self.pageText[$0]?.length ?? 0) < 240 }
+                        .sorted { abs($0 - current) < abs($1 - current) }
+                    self.scanRecognizedPages(pages[...], in: document,
+                                             terms: Set(terms.map(SchematicText.lookupKey)),
+                                             context: Set(context.map(SchematicText.lookupKey)), search: search)
+                } else {
+                    self.finishReferences()
+                }
                 return
             }
             if let page = document.page(at: index) {
                 let text = self.pageText[index] ?? (page.string ?? "") as NSString
                 self.pageText[index] = text
                 let ranges = SchematicText.matches(in: text, terms: terms)
-                let hits = ranges.prefix(500 - self.matches.count).compactMap { page.selection(for: $0) }
-                if !hits.isEmpty {
-                    if !context.isEmpty { self.rank(hits, on: page, near: SchematicText.matches(in: text, terms: context)) }
-                    let firstHit = self.matches.isEmpty
-                    hits.forEach { $0.color = UIColor.systemYellow.withAlphaComponent(0.65) }
-                    self.matches.append(contentsOf: hits)
-                    if firstHit && context.isEmpty {
-                        self.pdf.highlightedSelections = self.matches
-                        self.revealMatch()
-                    }
+                let anchors = SchematicText.matches(in: text, terms: context)
+                    .compactMap { page.selection(for: $0)?.bounds(for: page) }
+                let hits = ranges.prefix(500 - self.matches.count).compactMap { range -> ReferenceHit? in
+                    guard let selection = page.selection(for: range) else { return nil }
+                    let bounds = selection.bounds(for: page)
+                    guard !bounds.isEmpty else { return nil }
+                    return ReferenceHit(page: page, bounds: bounds, label: text.substring(with: range),
+                                        selection: selection, distance: Self.distance(bounds, from: anchors))
                 }
+                self.appendHits(hits, reveal: context.isEmpty)
             }
             self.scanPage(index + 1, in: document, terms: terms, context: context, search: search)
         }
     }
 
-    private func rank(_ hits: [PDFSelection], on page: PDFPage, near ranges: [NSRange]) {
-        let labels = ranges.compactMap { page.selection(for: $0)?.bounds(for: page) }
-        for (index, hit) in hits.enumerated() {
-            let bounds = hit.bounds(for: page)
-            guard let distance = labels.map({ hypot($0.midX - bounds.midX, $0.midY - bounds.midY) }).min(),
-                  distance < (nearestHit?.distance ?? .infinity) else { continue }
-            nearestHit = (matches.count + index, distance)
+    private func scanRecognizedPages(_ pages: ArraySlice<Int>, in document: PDFDocument,
+                                     terms: Set<String>, context: Set<String>, search: UUID) {
+        guard matches.count < 500, let index = pages.first else {
+            finishReferences()
+            return
+        }
+        if matches.isEmpty {
+            referenceLabel.text = "\(searchedReference?.value ?? "") · Reading scanned page \(index + 1)…"
+        }
+        ocrOperation = SchematicOCR.recognize(source, page: index) { [weak self] labels in
+            guard let self, self.searchID == search else { return }
+            if let page = document.page(at: index) {
+                let anchors = labels.filter { context.contains(SchematicText.lookupKey($0.text)) }.map(\.bounds)
+                let hits = labels.lazy.filter { terms.contains(SchematicText.lookupKey($0.text)) }
+                    .prefix(500 - self.matches.count).map {
+                        ReferenceHit(page: page, bounds: $0.bounds, label: $0.text, selection: nil,
+                                     distance: Self.distance($0.bounds, from: anchors))
+                    }
+                self.appendHits(Array(hits), reveal: true)
+            }
+            self.scanRecognizedPages(pages.dropFirst(), in: document, terms: terms, context: context, search: search)
+        }
+    }
+
+    private static func distance(_ bounds: CGRect, from anchors: [CGRect]) -> CGFloat {
+        anchors.map { hypot($0.midX - bounds.midX, $0.midY - bounds.midY) }.min() ?? .infinity
+    }
+
+    private func appendHits(_ hits: [ReferenceHit], reveal: Bool) {
+        guard !hits.isEmpty else { return }
+        let first = matches.isEmpty
+        matches.append(contentsOf: hits)
+        if first && reveal {
+            showHighlights(matches)
+            revealMatch()
+        } else if reveal {
+            updateMatchControls()
         }
     }
 
@@ -360,12 +486,33 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
             referenceLabel.text = "No PDF references for \(names)"
             return
         }
-        pdf.highlightedSelections = matches
-        if let fallback, fallback != searchedReference {
-            if let nearestHit { matches.insert(matches.remove(at: nearestHit.index), at: 0) }
-            revealMatch()
-        } else {
-            updateMatchControls()
+        let hasContext = fallback != nil && fallback != searchedReference
+        if hasContext && matchIndex == 0 {
+            matches = matches.enumerated().sorted {
+                $0.element.distance == $1.element.distance
+                    ? $0.offset < $1.offset : $0.element.distance < $1.element.distance
+            }.map(\.element)
+        }
+        showHighlights(matches)
+        if hasContext && matchIndex == 0 { revealMatch() }
+        else { updateMatchControls() }
+    }
+
+    private func showHighlights(_ hits: [ReferenceHit]) {
+        for (page, highlight) in recognizedHighlights { page.removeAnnotation(highlight) }
+        recognizedHighlights.removeAll()
+        let color = UIColor.systemYellow.withAlphaComponent(0.65)
+        pdf.highlightedSelections = hits.compactMap(\.selection).map {
+            $0.color = color
+            return $0
+        }
+        for hit in hits where hit.selection == nil {
+            let highlight = PDFAnnotation(bounds: hit.bounds.insetBy(dx: -1, dy: -1),
+                                          forType: .square, withProperties: nil)
+            highlight.color = color
+            highlight.interiorColor = color.withAlphaComponent(0.23)
+            hit.page.addAnnotation(highlight)
+            recognizedHighlights.append((hit.page, highlight))
         }
     }
 
@@ -381,13 +528,14 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
     private func revealMatch() {
         let match = matches[matchIndex]
         updateMatchControls()
-        if onTapLabel != nil, let page = match.pages.first {
-            let width = max(1, match.bounds(for: page).width)
+        if onTapLabel != nil {
+            let width = max(1, match.bounds.width)
             pdf.scaleFactor = min(pdf.maxScaleFactor, max(pdf.scaleFactorForSizeToFit, 64 / width))
         }
-        pdf.go(to: match)
+        if let selection = match.selection { pdf.go(to: selection) }
+        else { pdf.go(to: match.bounds, on: match.page) }
         pdf.clearSelection()
-        tappedText = match.string
+        tappedText = match.label
         updateBoardButton()
     }
 
@@ -505,6 +653,31 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
 enum SchematicText {
     private static let identifierCharacters = CharacterSet.alphanumerics.union(
         CharacterSet(charactersIn: "_/#.+-"))
+    private static let separatorSpacing = try! NSRegularExpression(pattern: #"[ \t]*([_/#.+-])[ \t]*"#)
+    private static let recognizedTokens = try! NSRegularExpression(
+        pattern: #"[\p{L}\p{N}_/#.+–−-]+(?:[ \t]*[_/+#–−-][ \t]+[\p{L}\p{N}_/#.+–−-]+|[ \t]+[_/+#–−-][ \t]*[\p{L}\p{N}_/#.+–−-]+)*"#)
+
+    private static func normalizePunctuation(_ text: String) -> String {
+        text.replacingOccurrences(of: "−", with: "-")
+            .replacingOccurrences(of: "–", with: "-")
+            .replacingOccurrences(of: "‑", with: "-")
+            .replacingOccurrences(of: "／", with: "/")
+            .replacingOccurrences(of: "＿", with: "_")
+    }
+
+    static func lookupKey(_ text: String) -> String {
+        let normalized = normalizePunctuation(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        let spaced = separatorSpacing.stringByReplacingMatches(in: normalized,
+            range: NSRange(normalized.startIndex..., in: normalized), withTemplate: "$1")
+        return spaced.uppercased()
+    }
+
+    static func recognizedRanges(in text: String) -> [NSRange] {
+        let whole = NSRange(text.startIndex..., in: text)
+        let tokens = recognizedTokens.matches(in: text, range: whole).map(\.range)
+        guard whole.length <= 160, tokens.count > 1 else { return tokens }
+        return tokens + [whole]
+    }
 
     private static func isIdentifierCharacter(_ text: NSString, at index: Int) -> Bool {
         guard index >= 0, index < text.length,
@@ -513,29 +686,164 @@ enum SchematicText {
     }
 
     static func token(at index: Int, in text: NSString) -> String? {
-        guard isIdentifierCharacter(text, at: index) else { return nil }
+        let normalized = normalizePunctuation(text as String) as NSString
+        guard isIdentifierCharacter(normalized, at: index) else { return nil }
         var start = index
         var end = index + 1
-        while isIdentifierCharacter(text, at: start - 1) { start -= 1 }
-        while isIdentifierCharacter(text, at: end) { end += 1 }
+        while isIdentifierCharacter(normalized, at: start - 1) { start -= 1 }
+        while isIdentifierCharacter(normalized, at: end) { end += 1 }
         guard end - start <= 160 else { return nil }
         return text.substring(with: NSRange(location: start, length: end - start))
     }
 
     static func matches(in text: NSString, terms: [String]) -> [NSRange] {
+        guard !terms.isEmpty else { return [] }
+        let normalized = normalizePunctuation(text as String) as NSString
         var hits = Set<NSRange>()
         for term in terms where !term.isEmpty {
+            let needle = normalizePunctuation(term)
             var start = 0
             while start < text.length {
-                let hit = text.range(of: term, options: .literal,
-                                     range: NSRange(location: start, length: text.length - start))
+                let hit = normalized.range(of: needle, options: [.literal, .caseInsensitive],
+                                           range: NSRange(location: start, length: text.length - start))
                 if hit.location == NSNotFound { break }
                 let end = NSMaxRange(hit)
-                if !isIdentifierCharacter(text, at: hit.location - 1),
-                   !isIdentifierCharacter(text, at: end) { hits.insert(hit) }
+                if !isIdentifierCharacter(normalized, at: hit.location - 1),
+                   !isIdentifierCharacter(normalized, at: end) { hits.insert(hit) }
                 start = end
             }
         }
         return hits.sorted { $0.location == $1.location ? $0.length > $1.length : $0.location < $1.location }
+    }
+}
+
+private enum SchematicOCR {
+    struct Label {
+        let text: String
+        let bounds: CGRect
+    }
+
+    private final class Page: NSObject {
+        let labels: [Label]
+        init(_ labels: [Label]) { self.labels = labels }
+    }
+
+    private static let queue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "TraceKit.schematicOCR"
+        queue.qualityOfService = .userInitiated
+        queue.maxConcurrentOperationCount = 1
+        return queue
+    }()
+
+    private static let cache: NSCache<NSString, Page> = {
+        let cache = NSCache<NSString, Page>()
+        cache.totalCostLimit = 25_000
+        cache.countLimit = 240
+        return cache
+    }()
+
+    static func recognize(_ source: URL, page index: Int, completion: @escaping ([Label]) -> Void) -> Operation {
+        let operation = BlockOperation()
+        let key = "\(source.path)#\(index)" as NSString
+        operation.addExecutionBlock { [weak operation] in
+            guard let operation, !operation.isCancelled else { return }
+            let labels: [Label]
+            if let page = cache.object(forKey: key) {
+                labels = page.labels
+            } else {
+                labels = labelsOnPage(source, index: index, operation: operation)
+                guard !operation.isCancelled else { return }
+                cache.setObject(Page(labels), forKey: key, cost: max(1, labels.count))
+            }
+            DispatchQueue.main.async {
+                if !operation.isCancelled { completion(labels) }
+            }
+        }
+        queue.addOperation(operation)
+        return operation
+    }
+
+    private static func labelsOnPage(_ url: URL, index: Int, operation: Operation) -> [Label] {
+        guard let document = CGPDFDocument(url as CFURL), let page = document.page(at: index + 1) else { return [] }
+        let crop = page.getBoxRect(.cropBox)
+        let rotated = page.rotationAngle % 180 != 0
+        let size = rotated ? CGSize(width: crop.height, height: crop.width) : crop.size
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return [] }
+        let columns = size.width > 750 ? 2 : 1
+        let rows = size.height > 750 ? 2 : 1
+        let tileWidth = size.width / CGFloat(columns), tileHeight = size.height / CGFloat(rows)
+        let scale = min(3, 1550 / max(tileWidth, tileHeight))
+        let display = CGRect(origin: .zero, size: size)
+        let pageToDisplay = page.getDrawingTransform(.cropBox, rect: display, rotate: 0, preserveAspectRatio: true)
+        let displayToPage = pageToDisplay.inverted()
+        var found: [String: [Label]] = [:]
+        for row in 0..<rows {
+            for column in 0..<columns {
+                guard !operation.isCancelled else { return [] }
+                let tile = CGRect(x: CGFloat(column) * tileWidth, y: CGFloat(row) * tileHeight,
+                                  width: tileWidth, height: tileHeight)
+                let padded = tile.insetBy(dx: -tileWidth * 0.06, dy: -tileHeight * 0.06).intersection(display)
+                let labels = autoreleasepool {
+                    recognizeTile(page, tile: padded, scale: scale, transform: pageToDisplay, inverse: displayToPage)
+                }
+                // Shared tile borders can split identifiers. The overlap
+                // lets the adjacent tile supply the complete label.
+                let margin = 8 / scale
+                let minX = padded.minX > display.minX ? padded.minX + margin : padded.minX
+                let minY = padded.minY > display.minY ? padded.minY + margin : padded.minY
+                let maxX = padded.maxX < display.maxX ? padded.maxX - margin : padded.maxX
+                let maxY = padded.maxY < display.maxY ? padded.maxY - margin : padded.maxY
+                let reliableArea = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+                for label in labels {
+                    let key = SchematicText.lookupKey(label.text)
+                    guard !key.isEmpty, reliableArea.contains(label.bounds.applying(pageToDisplay)) else { continue }
+                    let duplicate = found[key]?.contains { existing in
+                        let overlap = existing.bounds.intersection(label.bounds)
+                        let smaller = min(existing.bounds.width * existing.bounds.height,
+                                          label.bounds.width * label.bounds.height)
+                        return !overlap.isNull && overlap.width * overlap.height >= smaller * 0.6
+                    } ?? false
+                    if !duplicate { found[key, default: []].append(label) }
+                }
+            }
+        }
+        return found.values.flatMap { $0 }.sorted {
+            $0.bounds.midY == $1.bounds.midY ? $0.bounds.minX < $1.bounds.minX : $0.bounds.midY > $1.bounds.midY
+        }
+    }
+
+    private static func recognizeTile(_ page: CGPDFPage, tile: CGRect, scale: CGFloat,
+                                      transform: CGAffineTransform, inverse: CGAffineTransform) -> [Label] {
+        let width = max(1, Int(ceil(tile.width * scale))), height = max(1, Int(ceil(tile.height * scale)))
+        guard let pixels = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                     bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
+                                     bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return [] }
+        pixels.setFillColor(gray: 1, alpha: 1)
+        pixels.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        pixels.scaleBy(x: scale, y: scale)
+        pixels.translateBy(x: -tile.minX, y: -tile.minY)
+        pixels.concatenate(transform)
+        pixels.drawPDFPage(page)
+        guard let image = pixels.makeImage() else { return [] }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false    // Preserve reference designators and net names.
+        guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { return [] }
+        let observations = request.results ?? []
+        return observations.flatMap { observation -> [Label] in
+            guard let candidate = observation.topCandidates(1).first, candidate.confidence >= 0.25 else { return [] }
+            let text = candidate.string
+            return SchematicText.recognizedRanges(in: text).compactMap { range in
+                guard let indices = Range(range, in: text),
+                      let region = try? candidate.boundingBox(for: indices) else { return nil }
+                let rect = region.boundingBox
+                let points = CGRect(x: tile.minX + rect.minX * CGFloat(width) / scale,
+                                    y: tile.minY + rect.minY * CGFloat(height) / scale,
+                                    width: rect.width * CGFloat(width) / scale, height: rect.height * CGFloat(height) / scale)
+                let bounds = points.applying(inverse)
+                return bounds.isEmpty ? nil : Label(text: String(text[indices]), bounds: bounds)
+            }
+        }
     }
 }

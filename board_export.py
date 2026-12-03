@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # Copyright (C) 2026 Thermetery Technology LLC
 
-"""BoardModel -> JSON exporter for the Android port (contract v1).
+"""BoardModel -> JSON exporter for the mobile viewers.
 
 Module-level functions called from Kotlin via Chaquopy (see
 docs/android_contract.md SS1-2):
 
     open_board(path, key=None) -> str   # board JSON (no topology build)
-    load_traces() -> str                # segments/vias JSON (builds topology)
+    load_traces(mode=None) -> str       # segments/vias JSON (builds topology)
     ping() -> str                       # native-kernel availability report
 
 Every function returns a compact JSON *string* and never raises across
@@ -424,18 +424,18 @@ def _open_board(path: str, key: Optional[str]) -> str:
 # load_traces
 # ---------------------------------------------------------------------------
 
-def load_traces() -> str:
+def load_traces(mode: Optional[str] = None) -> str:
     """Build (or fetch the cached) trace topology for the current board
     and return the traces JSON (contract SS1). TVW builds take seconds —
     the shell calls this off the UI thread."""
     try:
-        return _load_traces()
+        return _load_traces(include_cross_side=mode == "both-sides")
     except Exception as exc:  # never raise across the bridge
         return _fail("parse_error", f"{type(exc).__name__}: {exc}",
                      _STATE.get("format", "?"))
 
 
-def _load_traces() -> str:
+def _load_traces(*, include_cross_side: bool = False) -> str:
     model: Optional[BoardModel] = _STATE.get("model")
     fmt = _STATE.get("format", "?")
     if model is None:
@@ -547,6 +547,12 @@ def _load_traces() -> str:
         },
         "vias": {"x": via_x, "y": via_y, "net": via_net},
     }
+    if include_cross_side and out["synthetic"]:
+        # Cross-side ratsnest edges are emitted in pairs, in endpoint order.
+        out["segments"]["dashed"] = (
+            seg_arr["dashed"].tolist() if seg_arr is not None and "dashed" in seg_arr
+            else [int(getattr(seg, "dashed", False)) for seg in topo.segments]
+        )
     return json.dumps(out, separators=_COMPACT, allow_nan=False)
 
 

@@ -40,6 +40,15 @@ struct SchematicAlias: Codable, Hashable {
 struct BoardReferenceIndex {
     let components: Set<String>
     let nets: Set<String>
+    private let normalized: [String: [BoardIdentifier]]
+
+    init(components: Set<String>, nets: Set<String>) {
+        self.components = components
+        self.nets = nets
+        let identifiers = components.map { BoardIdentifier(kind: .component, value: $0) }
+            + nets.map { BoardIdentifier(kind: .net, value: $0) }
+        normalized = Dictionary(grouping: identifiers) { SchematicText.lookupKey($0.value) }
+    }
 
     func contains(_ identifier: BoardIdentifier) -> Bool {
         (identifier.kind == .component ? components : nets).contains(identifier.value)
@@ -48,8 +57,12 @@ struct BoardReferenceIndex {
     func matches(_ text: String, aliases: [SchematicAlias]) -> [BoardIdentifier] {
         let linked = Set(aliases.filter { $0.text == text }.map(\.identifier).filter(contains))
         if !linked.isEmpty { return linked.sorted { $0.description < $1.description } }
-        return [BoardIdentifier(kind: .component, value: text), BoardIdentifier(kind: .net, value: text)]
+        let exact = [BoardIdentifier(kind: .component, value: text), BoardIdentifier(kind: .net, value: text)]
             .filter(contains)
+        if !exact.isEmpty { return exact }
+        let key = SchematicText.lookupKey(text)
+        let alternatives = aliases.filter { SchematicText.lookupKey($0.text) == key }.map(\.identifier).filter(contains)
+        return Set((normalized[key] ?? []) + alternatives).sorted { $0.description < $1.description }
     }
 }
 
@@ -302,19 +315,28 @@ final class LibraryStore {
         return entry
     }
 
-    func loadMarkup(in id: UUID) throws -> [String: Data] {
-        _ = try item(id)
-        let url = directory(id).appendingPathComponent("markup.plist")
-        guard files.fileExists(atPath: url.path) else { return [:] }
-        return try PropertyListDecoder().decode([String: Data].self, from: Data(contentsOf: url))
+    struct StoredMarkup: Codable {
+        var drawings: [String: Data]
+        var anchors: [String: [BoardInkAnchor]] = [:]
     }
 
-    func saveMarkup(_ layers: [String: Data], in id: UUID) throws {
+    func loadMarkup(in id: UUID) throws -> StoredMarkup {
+        _ = try item(id)
+        let url = directory(id).appendingPathComponent("markup.plist")
+        guard files.fileExists(atPath: url.path) else { return StoredMarkup(drawings: [:]) }
+        let data = try Data(contentsOf: url)
+        let decoder = PropertyListDecoder()
+        if let stored = try? decoder.decode(StoredMarkup.self, from: data) { return stored }
+        return StoredMarkup(drawings: try decoder.decode([String: Data].self, from: data))
+    }
+
+    func saveMarkup(_ layers: StoredMarkup, in id: UUID) throws {
         _ = try item(id)
         let url = directory(id).appendingPathComponent("markup.plist")
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
-        try encoder.encode(layers).write(to: url, options: .atomic)
+        let data = try layers.anchors.isEmpty ? encoder.encode(layers.drawings) : encoder.encode(layers)
+        try data.write(to: url, options: .atomic)
     }
 
     func delete(_ id: UUID) throws {

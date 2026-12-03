@@ -125,6 +125,15 @@ private enum LibraryStyle {
         cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
         cell.accessoryType = .disclosureIndicator
     }
+
+    static func moreButton(_ label: String, theme: WorkspaceAppearance.InterfaceTheme) -> UIButton {
+        let button = UIButton(type: .system)
+        button.frame.size = CGSize(width: 44, height: 44)
+        button.setImage(UIImage(systemName: "ellipsis.circle"), for: .normal)
+        button.tintColor = theme.libraryAccent
+        button.accessibilityLabel = label
+        return button
+    }
 }
 
 final class LibraryViewController: UITableViewController, UIDocumentPickerDelegate {
@@ -139,6 +148,7 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
     private var canSaveBoard: Bool
     private let theme: WorkspaceAppearance.InterfaceTheme
     private var activeBoardID: UUID?
+    private var openingBoardID: UUID?
     var onImportBoard: ((Bool, UUID?, UIViewController) -> Void)?
     var onOpenBoard: ((LibraryItem, URL, String?) -> Void)?
     var onSaveBoard: ((@escaping (Bool) -> Void) -> Void)?
@@ -158,23 +168,18 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
         super.viewDidLoad()
         title = "Library"
         LibraryStyle.style(tableView, theme: theme)
-        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Create", primaryAction: UIAction { [weak self] _ in
-            self?.createGroup()
-        })
-        configureImport()
+        configureAddMenu()
         refresh()
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { 2 }
+    override func numberOfSections(in tableView: UITableView) -> Int { unpairedSchematics.isEmpty ? 1 : 2 }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        section == 0 ? "Board Groups" : "Unpaired Schematics"
+        section == 0 ? "Boards" : "Unpaired PDFs"
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        if section == 0, boards.isEmpty { return "Create a board group or import a boardview to get started." }
-        if section == 1, schematics.isEmpty { return "Import a PDF to view it offline or pair it with a board." }
-        return nil
+        section == 0 && boards.isEmpty ? "Use Add to import a board or create a group." : nil
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -194,8 +199,19 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
         } else {
             cell.detailTextLabel?.text = "PDF"
         }
-        LibraryStyle.style(cell, icon: item.kind.isBoard ? "folder" : "doc.richtext", theme: theme)
-        cell.accessibilityHint = item.kind.isBoard ? "Opens the board group" : "Opens the schematic"
+        let icon = item.kind.hasBoard ? "cpu" : item.kind.isBoard ? "folder" : "doc.richtext"
+        LibraryStyle.style(cell, icon: icon, theme: theme)
+        if item.kind.hasBoard {
+            let manage = LibraryStyle.moreButton("Manage \(item.boardGroupName)", theme: theme)
+            manage.addAction(UIAction { [weak self] _ in
+                guard let self, !self.busy else { return }
+                self.showGroup(item)
+            }, for: .touchUpInside)
+            cell.accessoryView = manage
+            cell.accessibilityHint = "Opens the board"
+        } else {
+            cell.accessibilityHint = item.kind.isBoard ? "Opens the board group" : "Opens the schematic"
+        }
         return cell
     }
 
@@ -203,7 +219,7 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
         tableView.deselectRow(at: path, animated: true)
         guard !busy else { return }
         let item = entry(at: path)
-        if item.kind.isBoard { showGroup(item) } else { open(item) }
+        if item.kind == .emptyGroup { showGroup(item) } else { open(item) }
     }
 
     private func showGroup(_ board: LibraryItem) {
@@ -234,16 +250,19 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
         return config
     }
 
-    private func configureImport() {
+    private func configureAddMenu() {
         var actions = [
-            UIAction(title: "Import Board", image: UIImage(systemName: "doc")) { [weak self] _ in
+            UIAction(title: "Board File", image: UIImage(systemName: "doc")) { [weak self] _ in
                 self?.importBoard(folder: false)
             },
-            UIAction(title: "Import Board Folder", image: UIImage(systemName: "folder")) { [weak self] _ in
+            UIAction(title: "Board Folder", image: UIImage(systemName: "folder")) { [weak self] _ in
                 self?.importBoard(folder: true)
             },
-            UIAction(title: "Import Schematic PDF", image: UIImage(systemName: "doc.richtext")) { [weak self] _ in
+            UIAction(title: "Schematic PDF", image: UIImage(systemName: "doc.richtext")) { [weak self] _ in
                 self?.pickPDF()
+            },
+            UIAction(title: "New Board Group", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
+                self?.createGroup()
             }
         ]
         if canSaveBoard {
@@ -251,8 +270,7 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
                 self?.saveBoard()
             })
         }
-        let previous = navigationItem.rightBarButtonItems?.filter { $0.title != "Import" } ?? []
-        navigationItem.rightBarButtonItems = previous + [UIBarButtonItem(title: "Import", menu: UIMenu(children: actions))]
+        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Add", menu: UIMenu(children: actions))
     }
 
     private func entry(at path: IndexPath) -> LibraryItem {
@@ -266,9 +284,24 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
     func boardOpened(_ id: UUID?) {
         activeBoardID = id
         canSaveBoard = id == nil
-        configureImport()
+        if id != nil, id == openingBoardID {
+            openingBoardID = nil
+            busy = false
+            dismissLibrary()
+            return
+        }
+        configureAddMenu()
         refresh()
-        UIAccessibility.post(notification: .announcement, argument: "Board opened. Close Library to view it.")
+    }
+
+    func boardOpenFailed(_ id: UUID?) {
+        guard id != nil, openingBoardID == id else { return }
+        openingBoardID = nil
+        busy = false
+    }
+
+    private func dismissLibrary() {
+        navigationController?.parent?.dismiss(animated: true)
     }
 
     private func refresh(openGroup: UUID? = nil) {
@@ -333,7 +366,7 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
             self.busy = false
             if saved {
                 self.canSaveBoard = false
-                self.configureImport()
+                self.configureAddMenu()
                 self.refresh()
             } else {
                 self.showWorkspaceError("The board could not be saved to the library.")
@@ -343,6 +376,10 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
 
     private func open(_ item: LibraryItem, for board: LibraryItem? = nil, boardQuery: String? = nil) {
         guard !busy else { return }
+        if boardQuery == nil, item.kind.hasBoard, item.id == activeBoardID {
+            dismissLibrary()
+            return
+        }
         busy = true
         LibraryStore.shared.perform({ store in
             let entry = try store.item(item.id)
@@ -353,7 +390,12 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
             switch result {
             case .success(let (entry, asset)):
                 if entry.kind.isBoard {
-                    self.onOpenBoard?(entry, asset, boardQuery)
+                    guard let onOpenBoard = self.onOpenBoard else { return }
+                    if boardQuery == nil {
+                        self.openingBoardID = entry.id
+                        self.busy = true
+                    }
+                    onOpenBoard(entry, asset, boardQuery)
                 } else {
                     let linkedBoard = board.flatMap { $0.kind.hasBoard ? $0 : nil }
                     let schematic = SchematicViewController(item: entry, source: asset, board: linkedBoard)
@@ -477,7 +519,7 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
 
 private final class BoardGroupViewController: UITableViewController {
     private enum Row {
-        case board, importBoard, importFolder, schematic, pair, importPDF, unpair
+        case board, importBoard, importFolder, schematic
     }
 
     private var board: LibraryItem
@@ -526,12 +568,7 @@ private final class BoardGroupViewController: UITableViewController {
     }
 
     private var rows: [[Row]] {
-        var pdfRows: [Row] = []
-        if schematic != nil { pdfRows.append(.schematic) }
-        if canPair { pdfRows.append(.pair) }
-        pdfRows.append(.importPDF)
-        if schematic != nil { pdfRows.append(.unpair) }
-        return [board.kind.hasBoard ? [.board] : [.importBoard, .importFolder], pdfRows]
+        [board.kind.hasBoard ? [.board] : [.importBoard, .importFolder], [.schematic]]
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
@@ -547,10 +584,11 @@ private final class BoardGroupViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
         let icon: String
-        switch rows[path.section][path.row] {
+        let row = rows[path.section][path.row]
+        switch row {
         case .board:
             cell.textLabel?.text = board.name
-            if boardIsOpen { cell.detailTextLabel?.text = "Open · Close Library to view" }
+            if boardIsOpen { cell.detailTextLabel?.text = "Open" }
             icon = "cpu"
         case .importBoard:
             cell.textLabel?.text = "Add Boardview File"
@@ -559,21 +597,18 @@ private final class BoardGroupViewController: UITableViewController {
             cell.textLabel?.text = "Add Boardview Folder"
             icon = "folder.badge.plus"
         case .schematic:
-            cell.textLabel?.text = schematic?.name
-            icon = "doc.richtext"
-        case .pair:
-            cell.textLabel?.text = schematic == nil ? "Pair a Library Schematic" : "Change Paired Schematic"
-            icon = "link"
-        case .importPDF:
-            cell.textLabel?.text = "Import and Pair PDF"
-            icon = "doc.badge.plus"
-        case .unpair:
-            cell.textLabel?.text = "Unpair Schematic"
-            icon = "link.badge.plus"
+            cell.textLabel?.text = schematic?.name ?? "Add Schematic"
+            icon = schematic == nil ? "doc.badge.plus" : "doc.richtext"
         }
         cell.textLabel?.numberOfLines = 2
         LibraryStyle.style(cell, icon: icon, theme: theme)
-        if rows[path.section][path.row] == .board && boardIsOpen { cell.accessoryType = .checkmark }
+        if row == .board && boardIsOpen { cell.accessoryType = .checkmark }
+        if row == .schematic, schematic != nil {
+            let manage = LibraryStyle.moreButton("Manage Schematic", theme: theme)
+            manage.menu = UIMenu(children: schematicActions())
+            manage.showsMenuAsPrimaryAction = true
+            cell.accessoryView = manage
+        }
         return cell
     }
 
@@ -584,10 +619,54 @@ private final class BoardGroupViewController: UITableViewController {
         case .importBoard: onImportBoard?(false, board.id)
         case .importFolder: onImportBoard?(true, board.id)
         case .schematic:
-            if let schematic { onOpenSchematic?(schematic, board) }
-        case .pair: onPair?(board)
+            if let schematic {
+                onOpenSchematic?(schematic, board)
+            } else if canPair {
+                let picker = UIAlertController(title: "Add Schematic", message: nil, preferredStyle: .actionSheet)
+                for action in schematicActions() {
+                    picker.addAction(UIAlertAction(title: action.title, style: .default) { [weak self] _ in
+                        self?.selectSchematicAction(action.identifier)
+                    })
+                }
+                picker.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+                if let cell = tableView.cellForRow(at: path) {
+                    picker.popoverPresentationController?.sourceView = cell
+                    picker.popoverPresentationController?.sourceRect = cell.bounds
+                }
+                present(picker, animated: true)
+            } else {
+                onImportPDF?(board.id)
+            }
+        }
+    }
+
+    private enum SchematicAction: String {
+        case choose, importPDF, unlink
+    }
+
+    private func schematicActions() -> [UIAction] {
+        func action(_ item: SchematicAction, _ title: String, _ icon: String) -> UIAction {
+            UIAction(title: title, image: UIImage(systemName: icon), identifier: .init(item.rawValue)) { [weak self] _ in
+                self?.selectSchematicAction(item)
+            }
+        }
+        var actions: [UIAction] = []
+        if canPair { actions.append(action(.choose, "Choose from Library", "link")) }
+        actions.append(action(.importPDF, "Import PDF", "doc.badge.plus"))
+        if schematic != nil { actions.append(action(.unlink, "Unlink Schematic", "link.badge.plus")) }
+        return actions
+    }
+
+    private func selectSchematicAction(_ identifier: UIAction.Identifier) {
+        guard let action = SchematicAction(rawValue: identifier.rawValue) else { return }
+        selectSchematicAction(action)
+    }
+
+    private func selectSchematicAction(_ action: SchematicAction) {
+        switch action {
+        case .choose: onPair?(board)
         case .importPDF: onImportPDF?(board.id)
-        case .unpair: onUnpair?(board)
+        case .unlink: onUnpair?(board)
         }
     }
 

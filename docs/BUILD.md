@@ -15,7 +15,7 @@ From the repository root, fetch the dependencies once and then open the workspac
 open TraceKit.xcworkspace
 ```
 
-The workspace, project, and **TraceKit** scheme are included in the checkout. In Xcode’s project navigator, expand **TraceKit → Boardview → Sources** to find the Swift files. The toolbar next to the **TraceKit** scheme lists the available run destinations.
+The workspace, project, and **TraceKit** scheme are included in the checkout. In Xcode’s project navigator, expand **TraceKit → Boardview → Sources** to find the Swift files. The build stages the renderer from `ios/Web`. The toolbar next to the **TraceKit** scheme lists the available run destinations.
 
 To run on your iPad, connect and unlock it. If needed, trust the Mac and enable Developer Mode on the iPad. Select the iPad in the toolbar, then press **Run** (⌘R). If signing needs configuration, add your Apple account in **Xcode → Settings → Accounts** and use your own development team in **TraceKit target → Signing & Capabilities** with automatic signing.
 
@@ -69,7 +69,7 @@ The shared test workflow uses Python 3.12 on Windows and Ubuntu and compiles the
 
 ## Smoke-test a synthetic BRD
 
-For an in-app check, open **Help → Start Tour** on an iPad. The tour loads the paired LED practice files from the app bundle. Advance to **Follow a pin** and verify that R1 pin 2 highlights `LED_A` in the board and in the PDF. Select D1 in the **Net** tab to jump to the Bottom side. Use **Dock** to place the inspector on both sides, then enable **Pin Labels** and zoom in.
+For an in-app check, open **Help → Start Tour** on an iPad. Advance to **Follow a pin** and verify that R1 pin 2 highlights `LED_A` on the board. Tap **PDF References** to check the schematic match, then swipe the PDF handle toward the edge to hide it. Select D1 in the **Net** tab to jump to Bottom, then try **Both Sides** with **Traces** enabled. In **Settings**, change the inspector position and map corner, then enable **Pin Labels** and zoom in.
 
 Generate the original test board from the repository root with the test environment active.
 
@@ -95,8 +95,8 @@ Verification started from `chore/tracekit-rebrand` at `26e49165130c099118e7bb67f
 - XcodeGen regeneration and `xcodebuild -list` passed for `Boardview` and `TraceKit`. Both compiled for arm64 Simulator and for a generic iOS device using `CODE_SIGNING_ALLOWED=NO`. The TraceKit device compile also passed from a clean source snapshot with the pinned dependencies installed. The TraceKit bundle reports `0.0.1` build `1` and iOS 15.0 minimum. The local unsigned IPA packaging step and checksum verification passed.
 - `python -m pytest tests/ -q` passed with 170 tests upstream and 171 for TraceKit with display access. The system Python 3.9 attempt failed during collection before switching to Python 3.12. The same suite on Python 3.12 in the sandbox skipped three Tk display tests.
 - On iPhone 18 Pro Simulator with iOS 27.2, both apps installed side by side and displayed their respective About names and versions. A local UI test imported the same synthetic BRD through Files and exercised component and net search, pin selection, side switching, mirroring, rotation, fit, pan, and double-tap zoom. TraceKit's startup ping reported all three native kernels available.
-- A local iPhone Simulator test imported a synthetic BRD and a two-page PDF, paired them, added board and PDF notes, and switched to Paper. An in-place update from build 1 to a temporary Simulator-only build 2 retained both documents, the pairing, both notes, and the theme after the source files were removed. Both library copies matched the original inputs byte for byte. The checked-in version remains 0.0.1 build 1.
+- A local iPhone Simulator test imported a synthetic BRD and a two-page PDF, paired them, added board and PDF notes, and switched to Paper. An in-place update of the original 0.0.1 release to a temporary Simulator-only build 2 retained both documents, the pairing, both notes, and the theme after the source files were removed. Both library copies matched the original inputs byte for byte.
 - TraceKit 0.0.1 build 1 installed and ran on the 12.9-inch iPad Pro Simulator (6th generation, iPadOS 27.2). UI tests checked Light and Dark in UIKit and the viewer toolbar, a separate Paper board palette, distinct capacitor and resistor colors and the color toggle, and board and PDF import and annotation.
 - The shared Xcode workspace exposes the TraceKit scheme and both iPad destinations. Xcode automatic development signing built 0.0.1 build 1, and the app installed and launched on a physical 12.9-inch iPad Pro (5th generation, iPadOS 27.2.1).
 - The full Python suite passed with 173 tests, including encoded BRD import. A supplied Apple BRD and companion PDF were verified locally for board parsing, shared identifiers, and PDF highlight geometry. The signed update also installed and launched on the physical iPad.
-- The iPad Simulator check used original fixtures to exercise the one-row toolbar, renaming and pairing a board group, component and net matches in both directions, and a saved PDF alias after relaunch. The first GitHub Actions run remains pending.
+- The iPad Simulator check used original fixtures to exercise the one-row toolbar, renaming and pairing a board group, component and net matches in both directions, and a saved PDF alias after relaunch.

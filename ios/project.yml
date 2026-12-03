@@ -1,5 +1,4 @@
-# XcodeGen project definition for the TraceKit iOS shell. The parser and
-# renderer are shared with Android, while the app identity is independent.
+# XcodeGen project definition for the TraceKit iOS app.
 # Run ios/fetch_deps.sh once before the first build.
 name: TraceKit
 options:
@@ -12,7 +11,7 @@ configFiles:
 settings:
   base:
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "0.0.1"
+    MARKETING_VERSION: "0.0.2"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1,2"

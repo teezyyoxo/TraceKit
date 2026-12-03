@@ -18,7 +18,9 @@ final class ViewController: UIViewController {
     private var schematicDock: UINavigationController?
     private var probeRequest = UUID()
     private var boardMarkup: BoardMarkupOverlay?
-    private var boardMarkupViewport: (side: String, frame: CGRect, projection: CGAffineTransform)?
+    private var boardMarkupViewport: (surface: String, frame: CGRect,
+                                      projection: CGAffineTransform, secondProjection: CGAffineTransform?,
+                                      rotation: CGFloat, occlusions: [CGRect])?
     private var wantsBoardMarkup = false
     private var loadingPractice = false
     private var rendererURL: URL?
@@ -86,14 +88,12 @@ final class ViewController: UIViewController {
       window.TraceKit = {
         openLibrary: function () { post({cmd: 'openLibrary'}); },
         openPractice: function (tour) { post({cmd: 'openPractice', tour: tour}); },
-        openAppearance: function () { post({cmd: 'openAppearance'}); },
+        openSettings: function () { post({cmd: 'openSettings'}); },
         openBoardMarkup: function (boardID) { post({cmd: 'openBoardMarkup', boardID: boardID}); },
-        markupViewport: function (boardID, side, pose) {
-          post({cmd: 'markupViewport', boardID: boardID, side: side, pose: pose});
+        markupViewport: function (boardID, side, pose, rotation, occlusions) {
+          post({cmd: 'markupViewport', boardID: boardID, side: side, pose: pose, rotation: rotation, occlusions: occlusions});
         },
-        setRotationSnap: function (enabled) { post({cmd: 'setRotationSnap', enabled: enabled}); },
-        setPinLabels: function (enabled) { post({cmd: 'setPinLabels', enabled: enabled}); },
-        setInspectorDock: function (dock) { post({cmd: 'setInspectorDock', dock: dock}); },
+        setOverviewVisible: function (visible) { post({cmd: 'setOverviewVisible', visible: visible}); },
         openBoardNotes: function (boardID, target) {
           post({cmd: 'openBoardNotes', boardID: boardID, target: target});
         },
@@ -362,6 +362,7 @@ final class ViewController: UIViewController {
         let displayName = knownName ?? (url.lastPathComponent.isEmpty ? "board" : url.lastPathComponent)
         let ext = (displayName as NSString).pathExtension.lowercased()
         if ext == "asc" {
+            libraryScreen?.boardOpenFailed(libraryID)
             showAscFolderHint(displayName: displayName, saveToLibrary: saveToLibrary, targetGroupID: targetGroupID)
             return
         }
@@ -404,6 +405,7 @@ final class ViewController: UIViewController {
                     if let id = source?.recentId {
                         recentUnavailable(id: id, name: displayName)
                     } else {
+                        libraryScreen?.boardOpenFailed(libraryID)
                         postError("Could not read \(displayName): \(error.localizedDescription)")
                         postStatus("")
                     }
@@ -433,6 +435,7 @@ final class ViewController: UIViewController {
                     if let id = source?.recentId {
                         recentUnavailable(id: id, name: dirName)
                     } else {
+                        libraryScreen?.boardOpenFailed(libraryID)
                         postError("Could not open the picked folder.")
                         postStatus("")
                     }
@@ -469,6 +472,7 @@ final class ViewController: UIViewController {
                             recentUnavailable(id: id, name: dirName)
                             return
                         }
+                        libraryScreen?.boardOpenFailed(libraryID)
                         postError("\(dirName) contains no .asc files — pick the folder holding the parts/pins/… .asc set.")
                         postStatus("")
                         return
@@ -485,6 +489,7 @@ final class ViewController: UIViewController {
                     if let id = source?.recentId {
                         recentUnavailable(id: id, name: dirName)
                     } else {
+                        libraryScreen?.boardOpenFailed(libraryID)
                         postError("Could not copy \(dirName): \(error.localizedDescription)")
                         postStatus("")
                     }
@@ -518,6 +523,7 @@ final class ViewController: UIViewController {
     private func handleParseResult(_ attempt: ParseAttempt, raw: String) {
         guard let data = raw.data(using: .utf8),
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            libraryScreen?.boardOpenFailed(attempt.libraryID)
             postError("Could not load \(attempt.displayName): malformed parser reply")
             postStatus("")
             return
@@ -569,6 +575,7 @@ final class ViewController: UIViewController {
         let error = json["error"] as? String ?? ""
         let reason = json["reason"] as? String ?? ""
         guard error == "key_required" else {
+            libraryScreen?.boardOpenFailed(attempt.libraryID)
             let message = !reason.isEmpty ? reason : (!error.isEmpty ? error : "unknown error")
             postError("Could not load \(attempt.displayName): \(message)")
             postStatus("")
@@ -588,6 +595,7 @@ final class ViewController: UIViewController {
             return
         }
         if attempt.promptsUsed >= maxKeyPrompts {
+            libraryScreen?.boardOpenFailed(attempt.libraryID)
             postError("Giving up after several attempts — \(attempt.displayName) cannot open without a valid key.")
             postStatus("")
             return
@@ -610,6 +618,7 @@ final class ViewController: UIViewController {
             retry.rememberFormat = remember ? format : nil
             self?.parseBoard(retry)
         } onGiveUp: { [weak self] in
+            self?.libraryScreen?.boardOpenFailed(attempt.libraryID)
             self?.postError("Could not open \(attempt.displayName) — a valid key is required.")
             self?.postStatus("")
         }
@@ -669,7 +678,7 @@ final class ViewController: UIViewController {
         if tracesInFlight { return }
         tracesInFlight = true
         postStatus("Building topology…")
-        PythonRuntime.shared.call("load_traces") { [weak self] raw in
+        PythonRuntime.shared.call("load_traces", ["both-sides"]) { [weak self] raw in
             guard let self, self.currentBoard?.sessionID == requestedBoard else { return }
             self.tracesInFlight = false
             defer { self.postStatus("") }
@@ -912,6 +921,7 @@ extension ViewController {
     }
 
     private func followBoardSelection(_ identifier: BoardIdentifier, component: String?, pin: String?, manual: Bool) {
+        guard manual || schematicDock != nil else { return }
         guard let opened = currentBoard, opened.references.contains(identifier), presentedViewController == nil else { return }
         guard let boardID = opened.libraryID else {
             if manual { showWorkspaceError("Save this board to the library and pair a schematic in its board group.") }
@@ -946,6 +956,7 @@ extension ViewController {
                 return
             }
             let schematic = SchematicViewController(item: item, source: source, board: board)
+            schematic.onDismissDock = { [weak self] in self?.closeSchematicDock() }
             schematic.follow(identifier, component: fallback, pin: pin)
             schematic.onTapLabel = { [weak self, weak schematic] label in
                 guard let self, let schematic, self.currentBoard?.sessionID == opened.sessionID,
@@ -962,6 +973,7 @@ extension ViewController {
             })
             schematic.navigationItem.leftBarButtonItem?.accessibilityLabel = "Close Schematic"
             let dock = UINavigationController(rootViewController: schematic)
+            schematic.installDockGestures(on: dock.navigationBar)
             self.schematicDock = dock
             self.addChild(dock)
             dock.view.translatesAutoresizingMaskIntoConstraints = false
@@ -977,6 +989,7 @@ extension ViewController {
         let sideBySide = view.bounds.width >= 820
         guard sideBySide != dockIsSideBySide else { return }
         dockIsSideBySide = sideBySide
+        (dock.topViewController as? SchematicViewController)?.setDockDirection(sideBySide ? .right : .down)
         NSLayoutConstraint.deactivate(dockConstraints + [webTrailing, webBottom])
         let pane = dock.view!
         dockConstraints = [
@@ -1004,6 +1017,7 @@ extension ViewController {
     private func closeSchematicDock() {
         probeRequest = UUID()
         guard let dock = schematicDock else { return }
+        (dock.topViewController as? SchematicViewController)?.closeDockPreview()
         NSLayoutConstraint.deactivate(dockConstraints + [webTrailing, webBottom])
         dockConstraints = []
         dock.willMove(toParent: nil)
@@ -1092,16 +1106,16 @@ extension ViewController {
                                     in: nil, in: .page, completionHandler: nil)
     }
 
-    private func openAppearance() {
+    private func openSettings() {
         guard presentedViewController == nil else { return }
         boardMarkup?.setEditing(false)
-        let settings = AppearanceViewController(appearance: appearance) { [weak self] appearance in
+        let settings = SettingsViewController(appearance: appearance, onChange: { [weak self] appearance in
             guard let self else { return }
             self.appearance = appearance
             appearance.save()
             self.applyNativeAppearance()
             self.runJs("window.bv && bv.setAppearance(\(self.appearanceJSON));")
-        }
+        }, onAbout: { [weak self] in self?.runJs("window.bv?.showAbout();") })
         let nav = UINavigationController(rootViewController: settings)
         nav.modalPresentationStyle = .formSheet
         present(nav, animated: true)
@@ -1111,6 +1125,13 @@ extension ViewController {
         guard boardMarkup == nil else { return }
         let markup = MarkupDocument(itemID: itemID)
         let overlay = BoardMarkupOverlay(markup: markup, presenter: self)
+        overlay.onEditingChanged = { [weak self] editing in self?.runJs("window.bv?.setBoardMarkupEditing(\(editing));") }
+        overlay.onNavigate = { [weak self, weak overlay] location, delta, scale in
+            guard let self, let overlay, let session = self.currentBoard?.sessionID else { return }
+            let point = self.webView.convert(location, from: overlay)
+            self.runJs("window.bv?.navigateMarkup(\(jsQuote(session.uuidString)), \(point.x), \(point.y), \(delta.x), \(delta.y), \(scale));")
+        }
+        overlay.drawWithFinger = appearance.drawWithFinger
         boardMarkup = overlay
         view.insertSubview(overlay, aboveSubview: webView)
         updateBoardMarkupFrame()
@@ -1137,6 +1158,7 @@ extension ViewController {
     private func openBoardMarkup() {
         guard let board = currentBoard, presentedViewController == nil else { return }
         if let boardMarkup {
+            boardMarkup.drawWithFinger = appearance.drawWithFinger
             if boardMarkup.markup.ready { boardMarkup.setEditing(true) }
             else { wantsBoardMarkup = true }
             return
@@ -1166,15 +1188,27 @@ extension ViewController {
 
     private func updateBoardMarkupFrame() {
         guard let pose = boardMarkupViewport else { return }
-        boardMarkup?.show(pose.side, in: webView.convert(pose.frame, to: view), projection: pose.projection)
+        boardMarkup?.show(pose.surface, in: webView.convert(pose.frame, to: view),
+                          projection: pose.projection, secondProjection: pose.secondProjection,
+                          rotation: pose.rotation, occlusions: pose.occlusions)
     }
 
-    private func setBoardMarkupViewport(_ raw: [Double], side: Int) {
-        guard raw.count == 10, raw.allSatisfy(\.isFinite), raw[8] > 0, raw[9] >= 0 else { return }
-        let matrix = CGAffineTransform(a: raw[0], b: raw[1], c: raw[2], d: raw[3], tx: raw[4], ty: raw[5])
-        guard abs(matrix.a * matrix.d - matrix.b * matrix.c) > 1e-12 else { return }
+    private func setBoardMarkupViewport(_ raw: [Double], side: Int, rotation: Double, occlusions: [[Double]]) {
+        guard raw.count == (side == -1 ? 16 : 10), raw.allSatisfy(\.isFinite),
+              raw[2] > 0, raw[3] > 0, rotation.isFinite else { return }
+        func projection(at i: Int) -> CGAffineTransform? {
+            let matrix = CGAffineTransform(a: raw[i], b: raw[i + 1], c: raw[i + 2], d: raw[i + 3],
+                                           tx: raw[i + 4], ty: raw[i + 5])
+            return abs(matrix.a * matrix.d - matrix.b * matrix.c) > 1e-12 ? matrix : nil
+        }
+        guard let primary = projection(at: 4) else { return }
+        let exclusions = occlusions.prefix(5).compactMap { rect -> CGRect? in
+            guard rect.count == 4, rect.allSatisfy(\.isFinite), rect[2] > 0, rect[3] > 0 else { return nil }
+            return CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3])
+        }
         boardMarkupViewport = (side == 1 ? "bottom" : "top",
-                               CGRect(x: raw[6], y: raw[7], width: raw[8], height: raw[9]), matrix)
+                               CGRect(x: raw[0], y: raw[1], width: raw[2], height: raw[3]),
+                               primary, side == -1 ? projection(at: 10) : nil, rotation, exclusions)
         updateBoardMarkupFrame()
     }
 }
@@ -1195,8 +1229,8 @@ extension ViewController: WKScriptMessageHandler {
             openLibrary()
         case "openPractice":
             openPractice(startTour: body["tour"] as? Bool == true)
-        case "openAppearance":
-            openAppearance()
+        case "openSettings":
+            openSettings()
         case "openBoardMarkup":
             if let boardID = body["boardID"] as? String, currentBoard?.sessionID.uuidString == boardID {
                 openBoardMarkup()
@@ -1204,21 +1238,12 @@ extension ViewController: WKScriptMessageHandler {
         case "markupViewport":
             if let boardID = body["boardID"] as? String, currentBoard?.sessionID.uuidString == boardID,
                let side = body["side"] as? Int, let raw = body["pose"] as? [Double] {
-                setBoardMarkupViewport(raw, side: side)
+                setBoardMarkupViewport(raw, side: side, rotation: body["rotation"] as? Double ?? 0,
+                                       occlusions: body["occlusions"] as? [[Double]] ?? [])
             }
-        case "setRotationSnap":
-            if let enabled = body["enabled"] as? Bool {
-                appearance.snapRotation = enabled
-                appearance.save()
-            }
-        case "setPinLabels":
-            if let enabled = body["enabled"] as? Bool {
-                appearance.pinLabels = enabled
-                appearance.save()
-            }
-        case "setInspectorDock":
-            if let name = body["dock"] as? String, let dock = WorkspaceAppearance.InspectorDock(rawValue: name) {
-                appearance.inspectorDock = dock
+        case "setOverviewVisible":
+            if let visible = body["visible"] as? Bool {
+                appearance.overviewVisible = visible
                 appearance.save()
             }
         case "openBoardNotes":

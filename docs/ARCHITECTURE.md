@@ -1,6 +1,6 @@
 # TraceKit architecture
 
-TraceKit 0.0.1 uses the inherited UIKit shell on iOS and iPadOS. A WKWebView hosts the same JavaScript renderer used by the Android build, and embedded CPython runs the shared parser.
+TraceKit uses UIKit on iOS and iPadOS. A WKWebView hosts the TraceKit renderer, and embedded CPython runs the shared board parser.
 
 | Area | Source and responsibility |
 | --- | --- |
@@ -8,7 +8,7 @@ TraceKit 0.0.1 uses the inherited UIKit shell on iOS and iPadOS. A WKWebView hos
 | Parser and board model | `src/parsers/boardview.py` dispatches by extension and content markers. `brd_parser.py` recognizes ASCII BRD2 and legacy BRD. `gencad_parser.py` defines the shared `BoardModel`. |
 | Mobile export | `board_export.py` produces schema-versioned JSON with board bounds and perimeter paths, layers, component geometry, and indexed net and pin membership. It can export supported trace geometry on demand. |
 | Embedded runtime | `PythonRuntime.swift` and `PyShim.c` start CPython and serialize access to the active board on one worker queue. `ios/build_kernels.sh` packages the TVW, XZZ, and RC6 C kernels as frameworks. |
-| Web renderer | `android/app/src/main/assets/viewer.{html,css,js}`. `ios/stage_assets.sh` copies them into the app. The contract covers the [JSON, renderer, and shell interfaces](android_contract.md). |
+| Web renderer | `ios/Web/viewer.{html,css,js}`. `ios/stage_assets.sh` copies these assets into the app. The viewer builds on the [inherited mobile bridge contract](android_contract.md). |
 | Local library | `LibraryStore.swift` serializes library operations and stores one versioned manifest per UUID in Application Support. The native library manages offline copies and optional PDF pairings. |
 | PDF and annotations | `SchematicViewController.swift` uses PDFKit for cross-probing and page overlays. `AnnotationListViewController.swift` manages text notes. `Markup.swift` uses PencilKit to keep ink anchored to a board side or PDF page. |
 
@@ -22,4 +22,6 @@ TraceKit 0.0.1 uses the inherited UIKit shell on iOS and iPadOS. A WKWebView hos
 
 The iOS-only workspace bridge supplies interface appearance, board palette, and component color settings. UIKit and the renderer use the same interface theme. The renderer infers component types from conventional reference designators for outline, label, and inspector presentation. Board annotation targets use the current board session and exact component, pin, or net labels. PDF annotation targets use page indices and page coordinates. The viewer recreates the markers from each item's manifest when it opens. Library copies and annotations are separate from transient parsing files and recent bookmarks.
 
-The inherited `src/schematic_text.py` and `src/signal_match.py` are reference code for future milestones. The iOS app stages an explicit parser module list. The current cross-probe searches PDF text for exact identifiers and local aliases. General PDF search and further navigation improvements are planned in the [roadmap](../ROADMAP.md).
+TraceKit calls `board_export.load_traces("both-sides")` to label cross-side edges in synthetic net guides. For these guides, `segments.dashed` marks pairs of consecutive entries with the same endpoints and net. The first entry belongs to the first endpoint’s side, and the second entry belongs to the second endpoint’s side. The inherited no-argument call uses the original payload.
+
+The iOS cross-probe searches selectable PDF text for identifiers and local aliases. When a label is missing, Vision checks scanned pages on-device and keeps the recognized bounds in PDF page coordinates. The inherited `src/schematic_text.py` and `src/signal_match.py` remain reference code. General PDF search is planned in the [roadmap](../ROADMAP.md).

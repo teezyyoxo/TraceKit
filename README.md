@@ -3,21 +3,21 @@
 > [!NOTE]
 > TraceKit is a fork of [Thermetery Boardview](https://github.com/Thermetery-Technology-LLC/thermetery-boardview) by [Thermetery Technology LLC](https://github.com/Thermetery-Technology-LLC).
 
-TraceKit is an offline boardview and schematic workspace for electronics repair on iPhone and iPad. Version **0.0.1 (build 1)** targets iOS and iPadOS 15.0 or later. Try the included practice files or bring your own.
+TraceKit is an offline boardview and schematic workspace for electronics repair on iPhone and iPad. Version **0.0.2 (build 1)** targets iOS and iPadOS 15.0 or later. Try the included practice files or bring your own.
 
 ## What you can do
 
-- **Inspect boards.** Find components and nets, see which pins share a net, and pan, zoom, flip, mirror, or rotate the board. Trace geometry appears where the board format provides it.
-- **Keep a local library.** Create a named board group and add a boardview and schematic in either order. Library files, groups, and links stay available offline across app updates.
-- **Cross-probe a pair.** Board selections open and highlight the matching schematic label. Tap a recognized label in the schematic pane to select its component or net on the board. Save a PDF alias when the two documents use different labels.
-- **Annotate your work.** Save location-linked text notes and draw or write with Apple Pencil. Board ink stays attached to its side, and schematic ink stays attached to its page. Library copies retain markup between sessions.
+- **Inspect boards.** Highlight several search results, follow connected pins, and navigate with the overview map. Flip between board sides or show both sides together.
+- **Keep a local library.** Open a saved board with one tap, or group a boardview and schematic under a name. Library files, groups, and links stay available offline across app updates.
+- **Cross-probe a pair.** Open **PDF References** to look up a board selection using PDF text or on-device recognition on scanned pages. Tap a label in the schematic to find it on the board.
+- **Annotate your work.** Save location-linked text notes and draw with Apple Pencil on either board side or on schematic pages. Library copies retain markup between sessions.
 - **Customize the workspace.** Choose System, Light, Dark, or Workbench for the interface. Set the board palette separately and color-code components by type.
 
 ## Get started
 
 The paired **LED Practice Board** and schematic appear in **Library** on first launch. Open **Help** for Quick Start or choose **Start Tour** for a guided walkthrough.
 
-Open **Library → Create** to start a group, or **Library → Import** to add a file. Tap a board group to manage its files or rename it. After opening a boardview from the Library, tap **X** to return to the board. For a quick look at a board, use **Open** in the board viewer.
+Use **Library → Add** to import a board file, board folder, or PDF, or to create a named board group. Tap a board row to open it and return to the viewer. Use its **…** button to rename the group or manage its schematic. For a one-off view, use **Open** in the board toolbar.
 
 ## Supported formats
 
@@ -30,13 +30,13 @@ Open **Library → Create** to start a group, or **Library → Import** to add a
 | Allegro Extracta | `.fz` | ASRock zlib and ASUS RC6 with zlib. Encrypted ASUS files require an FZ key. |
 | XZZPCB | `.pcb` | DES-encrypted component and pin records require an XZZ key. |
 | eM-Test Expert ICT | Folder of `.asc` files | Use **Folder** to open the set of format, parts, pins, nails, and nets files. |
-| PDF schematic | `.pdf` | Import through **Library**. Cross-probing uses selectable text and saved aliases. |
+| PDF schematic | `.pdf` | Import through **Library**. Cross-probing uses selectable text, on-device OCR, and saved aliases. |
 
 Use **Keys** or the opening prompt to supply a key for an encrypted board. The [Teboview format notes](TVW_FORMAT.md) describe both TVW variants.
 
 ## Build and try TraceKit
 
-Build from source on a Mac with full Xcode and the iOS SDK. Local builds are the way to try this version until TestFlight App Store distribution become available.
+Build from source on a Mac with full Xcode and the iOS SDK. This version is available as a local build.
 
 ### Xcode
 
@@ -67,13 +67,16 @@ The [build guide](docs/BUILD.md) covers dependency setup and signing for physica
 
 ### iPhone and iPad
 
-- Drag to pan, pinch or double-tap to zoom, and tap **Fit** to show the whole board. Twist with two fingers to rotate. **Snap** is locked to 90° by default. Tap it to toggle free rotation.
-- Boards open on **TOP**. Tall BRD layouts open horizontally. **Flip** in the toolbar switches sides and shows which side is visible. The bottom side mirrors automatically. The viewer draws the board’s perimeter when the file includes it.
-- Tap a component to see its pins. Tap a pad or a pin row to name and highlight its net. Tap a member in the **Net** tab to jump to that pin, including across sides. Search by component designator or net name.
-- Use **Dock** in the inspector to move it to the left, right, or bottom on iPad. Turn on **Pin Labels** and zoom in to read pin names and numbers on the board.
-- Use **Measure** and tap two points. Use **Notes** to annotate the current selection, or **Appearance** to change the interface, board palette, and component colors.
-- On a paired board, select a component or pin to highlight its reference in the schematic pane. For a connected pin, switch between **Net** and **Component**. Net matches near the selected component appear first when available. Tap a recognized PDF label to jump back, or use **Links → Add PDF Alias** for a different schematic label.
-- Use **Markup** to write or draw on a board or PDF. The markup controls include a pen, eraser, undo, redo, and clear all. The native palette appears on Pencil contact or supported hover and hides after a short idle period. PDF markup requires iOS or iPadOS 16 or later.
+- Drag to pan, pinch or double-tap to zoom, and tap **Fit** to show the whole board. Twist with two fingers to rotate. **Settings** holds rotation snap, pin labels, inspector position, and appearance controls.
+- **Flip** switches sides in the single-side view. In **Both Sides**, it turns each half 180° in place. **Traces** displays available routing or dashed connectivity guides generated from the board’s nets.
+- Tap a pin to highlight its net and show its details. Tap a connected pin in the flyout or **Net** tab to jump there, including across sides. Filter the list by board side for large nets.
+- Search by component or net. Each result you open adds a highlight below search. Tap the result again to return to it or its **×** to remove its highlight. Use **×** inside the search field to clear typed text.
+- Toggle **Map** and tap it to center the board on a location. Its viewport outline adapts to the board palette and visible side. Set the map size and corner under **Settings → Appearance**.
+- Component labels stay upright and anchored as you move the board. Enable **Pin Labels** to see every visible pin number at close zoom. Gold test points show their reference designator.
+- Use **PDF References** on a paired board to open the schematic for the current selection. Swipe down on the PDF handle, or right when the PDF is docked beside the board. For a selected pin, switch between **Net** and **Component**. Tap a matching PDF label to jump back, or use **Links → Add PDF Alias** for a different label.
+- Use **Measure** to check distance and **Notes** to annotate the current selection. Use **Markup** to draw on the board. With **Both Sides** enabled, use **Top / Bottom** to choose which surface receives ink. On iPad, Apple Pencil draws while finger gestures pan and zoom. Turn on **Draw with Finger** in Settings to draw by touch. PDF markup requires iOS or iPadOS 16 or later.
+
+**Known issue.** Pencil ink can appear offset while the board is flipped. Placement returns when you flip back or rotate the board. [Roadmap](ROADMAP.md).
 
 ### Desktop viewer inherited from Thermetery Boardview
 

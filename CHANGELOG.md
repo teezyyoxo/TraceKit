@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.2 (build 1) — 2026-12-03
+
+- Made schematic lookup explicit with **PDF References** and added swipe-to-dismiss for the schematic pane. Improved matching of component and net labels using selectable PDF text and on-device OCR.
+- Added a pin and component flyout, connected-pin navigation with side filters, and visual guides for the selected net.
+- Added **Both Sides** so top and bottom can share a viewport with available traces and cross-side net guides. **Flip** turns both halves 180° in place.
+- Kept multiple component and net highlights below search and added individual remove buttons and a clear button in the search field.
+- Added an interactive board overview with a contrasting viewport outline and configurable size and corner. Consolidated appearance and viewer options under **Settings**.
+- Improved component label readability and stability while panning or zooming. Close zoom shows visible pin numbers across dense components. Exposed test points are gold and show only their reference designator.
+- Kept board ink anchored during pan and zoom and enabled **Markup** while both sides are visible, with a **Top / Bottom** selector. Handwriting stays readable when flipped.
+- Simplified Library with one-tap board opening, a single **Add** menu, and separate board group and schematic management.
+- Moved the TraceKit renderer into `ios/Web` to keep iPhone and iPad viewer development separate from the inherited Android app.
+
+**Known issue.** Board ink can appear offset from its intended location while flipped. Placement returns when you flip back or rotate the board. [Roadmap](ROADMAP.md).
+
 ## 0.0.1 (build 1)
 
 - Added the TraceKit iPhone and iPad product identity, app icon, launch color, and About links.
