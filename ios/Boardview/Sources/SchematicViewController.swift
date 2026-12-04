@@ -189,6 +189,17 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
         setMarkupEditing(false)
     }
 
+    func showDiagnosticPage(_ number: Int) {
+        loadViewIfNeeded()
+        guard number > 0, let page = pdf.document?.page(at: number - 1) else {
+            let alert = UIAlertController(title: "Page unavailable", message: "Check the bookmark against the paired schematic.", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            present(alert, animated: true)
+            return
+        }
+        pdf.go(to: page)
+    }
+
     func follow(_ identifier: BoardIdentifier, component: BoardIdentifier?, pin: String?) {
         let context = component.flatMap { component in
             pin.map { PinReference(component: component, net: identifier, name: $0) }

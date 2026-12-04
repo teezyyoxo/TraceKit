@@ -2,6 +2,7 @@ import UIKit
 import WebKit
 import UniformTypeIdentifiers
 import os
+import SwiftUI
 
 /// The board workspace hosts the shared renderer and presents the native
 /// document pickers, library, annotation list, and key manager.
@@ -20,7 +21,11 @@ final class ViewController: UIViewController {
     private var boardMarkup: BoardMarkupOverlay?
     private var boardMarkupViewport: (surface: String, frame: CGRect,
                                       projection: CGAffineTransform, secondProjection: CGAffineTransform?,
-                                      rotation: CGFloat, occlusions: [CGRect])?
+                                      occlusions: [CGRect])?
+    private var diagnosticWorkspace: DiagnosticWorkspace?
+    private var diagnosticDock: UIHostingController<DiagnosticWorkspaceView>?
+    private var diagnosticConstraints: [NSLayoutConstraint] = []
+    private var diagnosticRequest = UUID()
     private var wantsBoardMarkup = false
     private var loadingPractice = false
     private var rendererURL: URL?
@@ -41,6 +46,7 @@ final class ViewController: UIViewController {
         let file: URL
         let name: String
         let references: BoardReferenceIndex
+        let diagnosticIndex: DiagnosticBoardIndex
         var libraryID: UUID?
     }
 
@@ -90,8 +96,9 @@ final class ViewController: UIViewController {
         openPractice: function (tour) { post({cmd: 'openPractice', tour: tour}); },
         openSettings: function () { post({cmd: 'openSettings'}); },
         openBoardMarkup: function (boardID) { post({cmd: 'openBoardMarkup', boardID: boardID}); },
-        markupViewport: function (boardID, side, pose, rotation, occlusions) {
-          post({cmd: 'markupViewport', boardID: boardID, side: side, pose: pose, rotation: rotation, occlusions: occlusions});
+        openDiagnostics: function (boardID) { post({cmd: 'openDiagnostics', boardID: boardID}); },
+        markupViewport: function (boardID, side, pose, occlusions) {
+          post({cmd: 'markupViewport', boardID: boardID, side: side, pose: pose, occlusions: occlusions});
         },
         setOverviewVisible: function (visible) { post({cmd: 'setOverviewVisible', visible: visible}); },
         openBoardNotes: function (boardID, target) {
@@ -219,6 +226,15 @@ final class ViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         layoutSchematicDock()
+        if diagnosticDock != nil, view.bounds.width < 760 {
+            Task { @MainActor [weak self] in
+                guard let self, self.diagnosticDock != nil, self.view.bounds.width < 760,
+                      let workspace = self.diagnosticWorkspace else { return }
+                self.hideDiagnostics()
+                self.presentDiagnostics(workspace)
+            }
+        }
+        updateBoardMarkupFrame()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -535,7 +551,10 @@ final class ViewController: UIViewController {
             let components = (json["components"] as? [[String: Any]] ?? []).compactMap { $0["ref"] as? String }
             let references = BoardReferenceIndex(components: Set(components), nets: Set(json["nets"] as? [String] ?? []))
             let opened = OpenBoard(file: attempt.file, name: attempt.displayName,
-                                   references: references, libraryID: attempt.libraryID)
+                                   references: references, diagnosticIndex: DiagnosticBoardIndex(board: json), libraryID: attempt.libraryID)
+            hideDiagnostics()
+            diagnosticWorkspace = nil
+            diagnosticRequest = UUID()
             closeSchematicDock()
             removeBoardMarkup()
             currentBoard = opened
@@ -849,6 +868,9 @@ extension ViewController {
     }
 
     private func openLibrary() {
+        hideDiagnostics()
+        diagnosticRequest = UUID()
+        diagnosticWorkspace = nil
         guard presentedViewController == nil else { return }
         boardMarkup?.setEditing(false)
         closeSchematicDock()
@@ -920,9 +942,11 @@ extension ViewController {
         }
     }
 
-    private func followBoardSelection(_ identifier: BoardIdentifier, component: String?, pin: String?, manual: Bool) {
+    private func followBoardSelection(_ identifier: BoardIdentifier?, component: String?, pin: String?, manual: Bool,
+                                      diagnosticPage: Int? = nil) {
         guard manual || schematicDock != nil else { return }
-        guard let opened = currentBoard, opened.references.contains(identifier), presentedViewController == nil else { return }
+        guard let opened = currentBoard, presentedViewController == nil,
+              identifier.map(opened.references.contains) ?? manual else { return }
         guard let boardID = opened.libraryID else {
             if manual { showWorkspaceError("Save this board to the library and pair a schematic in its board group.") }
             return
@@ -930,7 +954,8 @@ extension ViewController {
         let fallback = component.map { BoardIdentifier(kind: .component, value: $0) }
             .flatMap { opened.references.contains($0) ? $0 : nil }
         if let schematic = schematicDock?.topViewController as? SchematicViewController {
-            schematic.follow(identifier, component: fallback, pin: pin)
+            if let diagnosticPage { schematic.showDiagnosticPage(diagnosticPage) }
+            else if let identifier { schematic.follow(identifier, component: fallback, pin: pin) }
             return
         }
         let request = UUID()
@@ -955,9 +980,10 @@ extension ViewController {
                 }
                 return
             }
+            self.hideDiagnostics()
             let schematic = SchematicViewController(item: item, source: source, board: board)
             schematic.onDismissDock = { [weak self] in self?.closeSchematicDock() }
-            schematic.follow(identifier, component: fallback, pin: pin)
+            if let identifier, diagnosticPage == nil { schematic.follow(identifier, component: fallback, pin: pin) }
             schematic.onTapLabel = { [weak self, weak schematic] label in
                 guard let self, let schematic, self.currentBoard?.sessionID == opened.sessionID,
                       opened.references.matches(label, aliases: schematic.aliases).count == 1 else { return false }
@@ -980,6 +1006,7 @@ extension ViewController {
             self.view.addSubview(dock.view)
             self.layoutSchematicDock()
             dock.didMove(toParent: self)
+            if let diagnosticPage { schematic.showDiagnosticPage(diagnosticPage) }
             self.view.layoutIfNeeded()
         }
     }
@@ -1156,6 +1183,7 @@ extension ViewController {
     }
 
     private func openBoardMarkup() {
+        hideDiagnostics()
         guard let board = currentBoard, presentedViewController == nil else { return }
         if let boardMarkup {
             boardMarkup.drawWithFinger = appearance.drawWithFinger
@@ -1186,16 +1214,159 @@ extension ViewController {
         }
     }
 
+    private func openDiagnostics() {
+        guard let opened = currentBoard, presentedViewController == nil else { return }
+        if let diagnosticWorkspace {
+            if diagnosticDock != nil { hideDiagnostics() }
+            else { presentDiagnostics(diagnosticWorkspace) }
+            return
+        }
+
+        let request = UUID()
+        diagnosticRequest = request
+        guard let profilesURL = Bundle.main.url(forResource: "DiagnosticProfiles", withExtension: "json") else {
+            showWorkspaceError("The bundled diagnostic workflow could not be found.")
+            return
+        }
+        LibraryStore.shared.perform({ store in
+            let libraryItem = opened.libraryID.flatMap { try? store.item($0) }
+            let schematic = libraryItem?.schematicID.flatMap { try? store.item($0) }
+            let schematicURL = schematic.flatMap { try? store.asset($0) }
+            return (schematic?.name, schematic?.id, schematicURL)
+        }) { [weak self] documents in
+            guard let self else { return }
+            let (schematicName, schematicID, schematicURL) = (try? documents.get()) ?? (nil, nil, nil)
+            self.recentQueue.async { [weak self] in
+                let board = DiagnosticDocument(libraryID: opened.libraryID,
+                                               fingerprint: try? DiagnosticStore.fingerprint(of: opened.file))
+                let pdf = schematicURL.map {
+                    DiagnosticDocument(libraryID: schematicID, fingerprint: try? DiagnosticStore.fingerprint(of: $0))
+                }
+                let loaded = Result { (try DiagnosticProfile.load(from: profilesURL), try DiagnosticStore.local.load()) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.diagnosticRequest == request,
+                          self.currentBoard?.sessionID == opened.sessionID, self.presentedViewController == nil else { return }
+                    guard case .success(let (profiles, inventory)) = loaded else {
+                        self.showWorkspaceError("The diagnostic profiles or session folder could not be read.")
+                        return
+                    }
+                    let workspace = DiagnosticWorkspace(board: opened.diagnosticIndex, boardName: opened.name,
+                                                        schematicName: schematicName, boardDocument: board,
+                                                        schematicDocument: pdf, profiles: profiles, store: .local, inventory: inventory)
+                    self.configureDiagnostics(workspace, opened: opened)
+                    self.diagnosticWorkspace = workspace
+                    self.presentDiagnostics(workspace)
+                }
+            }
+        }
+    }
+
+    private func configureDiagnostics(_ workspace: DiagnosticWorkspace, opened: OpenBoard) {
+        let boardID = jsQuote(opened.sessionID.uuidString)
+        workspace.onClose = { [weak self] in self?.hideDiagnostics() }
+        workspace.onShowPoint = { [weak self] point in
+            guard let self, self.currentBoard?.sessionID == opened.sessionID else { return }
+            let target = point.flatMap { point in
+                try? JSONSerialization.data(withJSONObject: ["reference": point.reference.reference,
+                    "pin": point.reference.pin, "net": point.reference.net, "side": point.side, "netID": point.netID])
+            }.flatMap { String(data: $0, encoding: .utf8) } ?? "null"
+            self.withBoardVisible {
+                self.runJs("window.bv?.showDiagnosticPoint(\(boardID), \(target));")
+            }
+        }
+        workspace.onSearchBoard = { [weak self] name in
+            guard let self, self.currentBoard?.sessionID == opened.sessionID else { return }
+            self.withBoardVisible {
+                self.runJs("window.bv?.searchDiagnosticNet(\(boardID), \(self.jsQuote(name)));")
+            }
+        }
+        workspace.onSchematic = { [weak self] net, page in
+            guard let self, self.currentBoard?.sessionID == opened.sessionID else { return }
+            self.hideDiagnostics {
+                let net = net.flatMap { opened.diagnosticIndex.netID($0).map { opened.diagnosticIndex.nets[$0] } }
+                self.followBoardSelection(net.map { BoardIdentifier(kind: .net, value: $0) },
+                                          component: nil, pin: nil, manual: true, diagnosticPage: page)
+            }
+        }
+        workspace.onShare = { [weak self] urls in
+            guard let self else { return }
+            let presenter = self.presentedViewController ?? self
+            let share = UIActivityViewController(activityItems: urls, applicationActivities: nil)
+            share.popoverPresentationController?.sourceView = presenter.view
+            share.popoverPresentationController?.sourceRect = CGRect(x: presenter.view.bounds.midX,
+                                                                       y: presenter.view.bounds.midY, width: 1, height: 1)
+            share.completionWithItemsHandler = { _, _, _, _ in
+                if let folder = urls.first?.deletingLastPathComponent() { try? FileManager.default.removeItem(at: folder) }
+            }
+            presenter.present(share, animated: true)
+        }
+    }
+
+    private func withBoardVisible(_ action: @escaping () -> Void) {
+        if presentedViewController is UIHostingController<DiagnosticWorkspaceView> {
+            hideDiagnostics(completion: action)
+        } else {
+            action()
+        }
+    }
+
+    private func presentDiagnostics(_ workspace: DiagnosticWorkspace) {
+        guard presentedViewController == nil, diagnosticDock == nil else { return }
+        boardMarkup?.setEditing(false)
+        closeSchematicDock()
+        let host = UIHostingController(rootView: DiagnosticWorkspaceView(model: workspace))
+        if view.bounds.width < 760 {
+            host.modalPresentationStyle = .pageSheet
+            present(host, animated: true)
+            host.presentationController?.delegate = self
+            return
+        }
+        addChild(host)
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(host.view)
+        NSLayoutConstraint.deactivate([webTrailing])
+        webTrailing = webView.trailingAnchor.constraint(equalTo: host.view.leadingAnchor)
+        diagnosticConstraints = [
+            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            host.view.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.40)
+        ]
+        NSLayoutConstraint.activate(diagnosticConstraints + [webTrailing])
+        diagnosticDock = host
+        host.didMove(toParent: self)
+    }
+
+    private func hideDiagnostics(completion: (() -> Void)? = nil) {
+        if presentedViewController is UIHostingController<DiagnosticWorkspaceView> {
+            diagnosticWorkspace?.suspend()
+            dismiss(animated: true, completion: completion)
+            return
+        }
+        if let dock = diagnosticDock {
+            diagnosticWorkspace?.suspend()
+            dock.willMove(toParent: nil)
+            NSLayoutConstraint.deactivate(diagnosticConstraints + [webTrailing])
+            diagnosticConstraints = []
+            dock.view.removeFromSuperview()
+            dock.removeFromParent()
+            diagnosticDock = nil
+            webTrailing = webView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+            webTrailing.isActive = true
+        }
+        completion?()
+    }
+
     private func updateBoardMarkupFrame() {
         guard let pose = boardMarkupViewport else { return }
         boardMarkup?.show(pose.surface, in: webView.convert(pose.frame, to: view),
                           projection: pose.projection, secondProjection: pose.secondProjection,
-                          rotation: pose.rotation, occlusions: pose.occlusions)
+                          occlusions: pose.occlusions)
     }
 
-    private func setBoardMarkupViewport(_ raw: [Double], side: Int, rotation: Double, occlusions: [[Double]]) {
+    private func setBoardMarkupViewport(_ raw: [Double], side: Int, occlusions: [[Double]]) {
         guard raw.count == (side == -1 ? 16 : 10), raw.allSatisfy(\.isFinite),
-              raw[2] > 0, raw[3] > 0, rotation.isFinite else { return }
+              raw[2] > 0, raw[3] > 0 else { return }
         func projection(at i: Int) -> CGAffineTransform? {
             let matrix = CGAffineTransform(a: raw[i], b: raw[i + 1], c: raw[i + 2], d: raw[i + 3],
                                            tx: raw[i + 4], ty: raw[i + 5])
@@ -1208,7 +1379,7 @@ extension ViewController {
         }
         boardMarkupViewport = (side == 1 ? "bottom" : "top",
                                CGRect(x: raw[0], y: raw[1], width: raw[2], height: raw[3]),
-                               primary, side == -1 ? projection(at: 10) : nil, rotation, exclusions)
+                               primary, side == -1 ? projection(at: 10) : nil, exclusions)
         updateBoardMarkupFrame()
     }
 }
@@ -1231,6 +1402,10 @@ extension ViewController: WKScriptMessageHandler {
             openPractice(startTour: body["tour"] as? Bool == true)
         case "openSettings":
             openSettings()
+        case "openDiagnostics":
+            if let boardID = body["boardID"] as? String, currentBoard?.sessionID.uuidString == boardID {
+                openDiagnostics()
+            }
         case "openBoardMarkup":
             if let boardID = body["boardID"] as? String, currentBoard?.sessionID.uuidString == boardID {
                 openBoardMarkup()
@@ -1238,7 +1413,7 @@ extension ViewController: WKScriptMessageHandler {
         case "markupViewport":
             if let boardID = body["boardID"] as? String, currentBoard?.sessionID.uuidString == boardID,
                let side = body["side"] as? Int, let raw = body["pose"] as? [Double] {
-                setBoardMarkupViewport(raw, side: side, rotation: body["rotation"] as? Double ?? 0,
+                setBoardMarkupViewport(raw, side: side,
                                        occlusions: body["occlusions"] as? [[Double]] ?? [])
             }
         case "setOverviewVisible":
@@ -1351,5 +1526,13 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
         delegate?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+extension ViewController: UIAdaptivePresentationControllerDelegate {
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        if presentationController.presentedViewController is UIHostingController<DiagnosticWorkspaceView> {
+            diagnosticWorkspace?.suspend()
+        }
     }
 }

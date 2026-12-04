@@ -4,7 +4,7 @@
 """
 Boardview viewer — pan/zoom canvas + component & net browser.
 
-Loads a boardview (.cad / .brd / .brd2 / .bv / .tvw / .fz / .pcb, or an
+Loads a boardview (.cad / .brd / .brd2 / .bv / .bvr / .tvw / .fz / .pcb, or an
 eM-Test Expert .asc directory set) and renders it in an interactive Tk
 window. Drag to pan, mouse wheel to zoom,
 Home or "Reset view" to fit-to-window. Click an IC to see its pins
@@ -119,9 +119,10 @@ def _remember_show_all_pins(on: bool) -> None:
 # the startup launcher's Browse button (the launcher used to carry a
 # shorter copy that lacked *.asc).
 _BOARD_FILETYPES = [
-    ("Boardview", "*.cad *.brd *.brd2 *.bv *.tvw *.fz *.pcb *.asc"),
+    ("Boardview", "*.cad *.brd *.brd2 *.bv *.bvr *.tvw *.fz *.pcb *.asc"),
     ("GENCAD", "*.cad"),
     ("OpenBoardView ASCII", "*.brd *.brd2 *.bv"),
+    ("BVR boardview", "*.bvr"),
     ("Teboview", "*.tvw"),
     ("Allegro Extracta (ASRock / ASUS)", "*.fz"),
     ("XZZPCB (MSI / repair shops)", "*.pcb"),
@@ -184,7 +185,7 @@ class ViewerApp(tk.Tk):
 
     # Boardview extensions accepted by `parse_board()`. Single source of
     # truth shared between the menu picker and the drop handler.
-    BOARD_EXTS = (".cad", ".brd", ".brd2", ".bv", ".tvw", ".fz", ".pcb", ".asc")
+    BOARD_EXTS = (".cad", ".brd", ".brd2", ".bv", ".bvr", ".tvw", ".fz", ".pcb", ".asc")
 
     def _setup_drag_and_drop(self) -> None:
         """Activate tkinterdnd2 on the existing Tk root and register a
@@ -1423,7 +1424,7 @@ def main() -> None:
 
     ap = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
     ap.add_argument("board", nargs="?",
-                    help="Path to a boardview file (.cad/.brd/.brd2/.bv/.tvw/.fz/.pcb). "
+                    help="Path to a boardview file (.cad/.brd/.brd2/.bv/.bvr/.tvw/.fz/.pcb). "
                          "If omitted you'll be prompted.")
     ap.add_argument("--smoke-test", action="store_true",
                     help="Initialize and exit (no mainloop)")

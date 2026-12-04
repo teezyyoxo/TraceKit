@@ -259,7 +259,7 @@ function Assert-ReleasePayload {
     }
 
     $forbiddenNames = @("fz_key.txt", "xzz_key.txt", "xzz_key")
-    $forbiddenExtensions = @(".cad", ".brd", ".brd2", ".bv", ".tvw", ".fz", ".pcb")
+    $forbiddenExtensions = @(".cad", ".brd", ".brd2", ".bv", ".bvr", ".tvw", ".fz", ".pcb")
     $bad = Get-ChildItem -LiteralPath $PayloadDir -Recurse -Force | Where-Object {
         ($_.PSIsContainer -and $_.Name -ieq "private") -or
         (-not $_.PSIsContainer -and $forbiddenNames -contains $_.Name.ToLowerInvariant()) -or

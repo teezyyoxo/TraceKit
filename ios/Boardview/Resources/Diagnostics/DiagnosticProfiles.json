@@ -1,0 +1,728 @@
+[
+  {
+    "schema": 1,
+    "rules": 1,
+    "id": "generic.no-power",
+    "version": "1.1",
+    "title": "Generic No Power",
+    "status": "generic",
+    "boards": [],
+    "steps": [
+      {
+        "id": "usb",
+        "title": "USB-C input",
+        "goal": "For USB-C power, record external voltage and current, port, plug orientation, stability and timing.",
+        "mode": "usbC",
+        "role": "input"
+      },
+      {
+        "id": "adapter",
+        "title": "Adapter or battery observation",
+        "goal": "Record the source, charger or battery behavior, and MagSafe LED state if present. Continue to the unpowered baseline when safe.",
+        "mode": "observation",
+        "role": "input"
+      },
+      {
+        "id": "lead",
+        "title": "Lead baseline",
+        "goal": "Record lead resistance using the meter’s documented procedure. Keep the raw reading.",
+        "mode": "resistance",
+        "role": "baseline"
+      },
+      {
+        "id": "bus-resistance",
+        "title": "Main bus to ground",
+        "goal": "Use the schematic to identify the main bus before checking resistance to ground.",
+        "mode": "resistance",
+        "role": "bus"
+      },
+      {
+        "id": "fuse",
+        "title": "Fuse path",
+        "goal": "Identify both ends of the same intended fuse path in the schematic.",
+        "mode": "continuity",
+        "role": "fuse"
+      },
+      {
+        "id": "aon-resistance",
+        "title": "Always-on supply to ground",
+        "goal": "Identify the exact always-on rail. Record a settled value if the reading rises.",
+        "mode": "resistance",
+        "role": "rail"
+      },
+      {
+        "id": "s2-diode",
+        "title": "Standby diode reading",
+        "goal": "Choose a schematic-defined standby rail and record the probe polarity.",
+        "mode": "diode",
+        "role": "rail"
+      },
+      {
+        "id": "core-resistance",
+        "title": "Processor core rail",
+        "goal": "Record only a schematic-defined core rail. Use a comparison from the same PCB and measurement conditions.",
+        "mode": "resistance",
+        "role": "core"
+      },
+      {
+        "id": "input",
+        "title": "Board input voltage",
+        "goal": "Check the schematic-defined input path with a known source.",
+        "mode": "dcVoltage",
+        "role": "input"
+      },
+      {
+        "id": "fuse-source",
+        "title": "Fuse source end",
+        "goal": "Measure the source-side pad of the intended fuse to verified ground. Record which fuse in Notes.",
+        "mode": "dcVoltage",
+        "role": "fuseSource"
+      },
+      {
+        "id": "fuse-load",
+        "title": "Fuse load end",
+        "goal": "Measure the load-side pad of the same fuse to verified ground. Record which fuse in Notes.",
+        "mode": "dcVoltage",
+        "role": "fuseLoad",
+        "prerequisites": [
+          "fuse-source"
+        ]
+      },
+      {
+        "id": "bus",
+        "title": "Main bus voltage",
+        "goal": "Check whether the main system supply is present under these conditions.",
+        "mode": "dcVoltage",
+        "role": "bus"
+      },
+      {
+        "id": "aon",
+        "title": "Always-on supply",
+        "goal": "Check the schematic-defined always-on supplies. Repeat for each prerequisite rail.",
+        "mode": "dcVoltage",
+        "role": "rail",
+        "prerequisites": [
+          "bus"
+        ]
+      },
+      {
+        "id": "s2",
+        "title": "Standby supply",
+        "goal": "Check a schematic-defined standby supply when its operating conditions are met.",
+        "mode": "dcVoltage",
+        "role": "rail",
+        "prerequisites": [
+          "aon"
+        ],
+        "operating": "Standby"
+      },
+      {
+        "id": "awake",
+        "title": "Awake supply",
+        "goal": "Check the schematic-defined AWAKE supply during a commanded wake.",
+        "mode": "dcVoltage",
+        "role": "rail",
+        "prerequisites": [
+          "s2"
+        ],
+        "operating": "Wake commanded"
+      },
+      {
+        "id": "output",
+        "title": "Regulator output",
+        "goal": "Use the schematic to identify the regulated output rail and its conditions for activation.",
+        "mode": "dcVoltage",
+        "role": "output"
+      },
+      {
+        "id": "vin",
+        "title": "Regulator input",
+        "goal": "Identify the input supply for the same regulator. Record the regulator in Notes.",
+        "mode": "dcVoltage",
+        "role": "vin"
+      },
+      {
+        "id": "enable",
+        "title": "Regulator enable",
+        "goal": "Identify the enable signal and active polarity from the schematic. Capture the voltage and describe its state in Notes.",
+        "mode": "dcVoltage",
+        "role": "enable",
+        "prerequisites": [
+          "vin"
+        ]
+      },
+      {
+        "id": "load",
+        "title": "Regulator load to ground",
+        "goal": "Power down and verify the output circuit before comparing its resistance with a matching reference.",
+        "mode": "resistance",
+        "role": "load"
+      },
+      {
+        "id": "pgood",
+        "title": "Regulator power-good",
+        "goal": "Identify the power-good signal, pull-up and expected polarity using the schematic.",
+        "mode": "dcVoltage",
+        "role": "powerGood",
+        "prerequisites": [
+          "output"
+        ]
+      },
+      {
+        "id": "ports",
+        "title": "USB-C controller local supply",
+        "goal": "Check exact schematic mappings before comparing equivalent ports. Record one rail and port at a time.",
+        "mode": "dcVoltage",
+        "role": "rail"
+      },
+      {
+        "id": "firmware",
+        "title": "DFU observation",
+        "goal": "Record detection, revive result and the associated current or voltage behavior.",
+        "mode": "observation",
+        "role": "firmware"
+      },
+      {
+        "id": "manual",
+        "title": "Quick Log",
+        "goal": "Record an additional observation or a schematic-defined measurement.",
+        "mode": "observation",
+        "role": "manual"
+      }
+    ],
+    "references": [],
+    "sources": [
+      {
+        "id": "fluke",
+        "title": "Fluke continuity testing",
+        "url": "https://www.fluke.com/en-ca/learn/blog/digital-multimeters/how-to-test-for-continuity",
+        "conditions": "Use the actual meter’s threshold and remove power for continuity testing."
+      },
+      {
+        "id": "apple-dfu",
+        "title": "Apple firmware recovery",
+        "url": "https://support.apple.com/en-us/108900",
+        "conditions": "DFU detection and revive results are separate observations. Restore erases the Mac."
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "rules": 1,
+    "id": "apple.820-02918.no-power.draft",
+    "version": "0.2",
+    "title": "A2992 · 820-02918 draft",
+    "status": "draft",
+    "boards": [
+      {
+        "pcb": "820-02918",
+        "revisions": []
+      }
+    ],
+    "steps": [
+      {
+        "id": "main-bus",
+        "title": "Main bus",
+        "goal": "PPBUS_AON · PDF page 27. Check the conditions for activation before measuring.",
+        "mode": "dcVoltage",
+        "role": "rail",
+        "net": "PPBUS_AON",
+        "schematicPage": 27,
+        "candidates": [
+          {
+            "pin": {
+              "reference": "C5250",
+              "pin": "1",
+              "net": "PPBUS_AON"
+            },
+            "access": "Unknown",
+            "reason": "Rail-side pad of a capacitor to ground"
+          }
+        ]
+      },
+      {
+        "id": "main-always-on",
+        "title": "3.8 V always-on",
+        "goal": "PP3V8_AON · PDF page 33. Check the conditions for activation before measuring.",
+        "mode": "dcVoltage",
+        "role": "rail",
+        "net": "PP3V8_AON",
+        "schematicPage": 33,
+        "candidates": [
+          {
+            "pin": {
+              "reference": "C5886",
+              "pin": "1",
+              "net": "PP3V8_AON"
+            },
+            "access": "Unknown",
+            "reason": "Rail-side pad of a capacitor to ground"
+          },
+          {
+            "pin": {
+              "reference": "C5887",
+              "pin": "1",
+              "net": "PP3V8_AON"
+            },
+            "access": "Unknown",
+            "reason": "Same rail, alternate capacitor"
+          }
+        ]
+      },
+      {
+        "id": "always-on",
+        "title": "1.8 V always-on",
+        "goal": "PP1V8_AON · PDF page 93. Check the conditions for activation before measuring.",
+        "mode": "dcVoltage",
+        "role": "rail",
+        "net": "PP1V8_AON",
+        "schematicPage": 93,
+        "candidates": [
+          {
+            "pin": {
+              "reference": "CH806",
+              "pin": "1",
+              "net": "PP1V8_AON"
+            },
+            "access": "Unknown",
+            "reason": "Rail-side pad of a capacitor to ground"
+          }
+        ]
+      },
+      {
+        "id": "dead-battery",
+        "title": "Dead-battery 1.8 V rail",
+        "goal": "PP1V8_AON_DEADBATTERY_R · PDF page 26. Check the conditions for activation before measuring.",
+        "mode": "dcVoltage",
+        "role": "rail",
+        "net": "PP1V8_AON_DEADBATTERY_R",
+        "schematicPage": 26,
+        "candidates": [
+          {
+            "pin": {
+              "reference": "C5170",
+              "pin": "1",
+              "net": "PP1V8_AON_DEADBATTERY_R"
+            },
+            "access": "Unknown",
+            "reason": "Rail-side pad of a capacitor to ground"
+          },
+          {
+            "pin": {
+              "reference": "C5171",
+              "pin": "1",
+              "net": "PP1V8_AON_DEADBATTERY_R"
+            },
+            "access": "Unknown",
+            "reason": "Same rail, alternate capacitor"
+          }
+        ]
+      },
+      {
+        "id": "s2-12",
+        "title": "1.2 V standby",
+        "goal": "PP1V2_S2 · PDF page 93. Check the conditions for activation before measuring.",
+        "mode": "dcVoltage",
+        "role": "rail",
+        "net": "PP1V2_S2",
+        "schematicPage": 93,
+        "candidates": [
+          {
+            "pin": {
+              "reference": "CH801",
+              "pin": "1",
+              "net": "PP1V2_S2"
+            },
+            "access": "Unknown",
+            "reason": "Rail-side pad of a capacitor to ground"
+          },
+          {
+            "pin": {
+              "reference": "RH815",
+              "pin": "1",
+              "net": "PP1V2_S2"
+            },
+            "access": "Unknown",
+            "reason": "Same rail, alternate resistor pad"
+          }
+        ],
+        "operating": "Standby"
+      },
+      {
+        "id": "s2-18",
+        "title": "1.8 V standby",
+        "goal": "PP1V8_S2 · PDF page 36. Check the conditions for activation before measuring.",
+        "mode": "dcVoltage",
+        "role": "rail",
+        "net": "PP1V8_S2",
+        "schematicPage": 36,
+        "candidates": [
+          {
+            "pin": {
+              "reference": "C76D0",
+              "pin": "1",
+              "net": "PP1V8_S2"
+            },
+            "access": "Unknown",
+            "reason": "Rail-side pad of a capacitor to ground"
+          },
+          {
+            "pin": {
+              "reference": "C76D1",
+              "pin": "1",
+              "net": "PP1V8_S2"
+            },
+            "access": "Unknown",
+            "reason": "Same rail, alternate capacitor"
+          }
+        ],
+        "operating": "Standby"
+      },
+      {
+        "id": "awake",
+        "title": "1.8 V AWAKE",
+        "goal": "PP1V8_AWAKE · PDF page 117. Check the conditions for activation before measuring.",
+        "mode": "dcVoltage",
+        "role": "rail",
+        "net": "PP1V8_AWAKE",
+        "schematicPage": 117,
+        "candidates": [
+          {
+            "pin": {
+              "reference": "CR700",
+              "pin": "1",
+              "net": "PP1V8_AWAKE"
+            },
+            "access": "Unknown",
+            "reason": "Rail-side pad of a capacitor to ground"
+          },
+          {
+            "pin": {
+              "reference": "CR730",
+              "pin": "1",
+              "net": "PP1V8_AWAKE"
+            },
+            "access": "Unknown",
+            "reason": "Same rail, alternate capacitor"
+          }
+        ],
+        "operating": "Wake commanded"
+      }
+    ],
+    "sources": [
+      {
+        "id": "file-pair",
+        "title": "User-supplied 820-02918 boardview and 051-08242 schematic",
+        "conditions": "Connectivity and PDF bookmarks checked. No physical PCB revision, tolerance or meter reading validated."
+      },
+      {
+        "id": "a2992-s2-case",
+        "title": "A2992 liquid-damage repair case, March 2025",
+        "url": "https://boards.rossmanngroup.com/threads/a2992-liquid-damage-pp1v2_s2-2-6ohm-short.65461/",
+        "conditions": "Reported working comparison board. PCB revision, meter, polarity and measurement-time power conditions were unspecified. Advisory only."
+      }
+    ],
+    "references": [
+      {
+        "id": "pp1v2_s2-case",
+        "net": "PP1V2_S2",
+        "mode": "resistance",
+        "unit": "kΩ",
+        "lower": 3,
+        "upper": 4,
+        "polarity": "Unknown",
+        "operating": "Unknown",
+        "board": "820-02918",
+        "source": "a2992-s2-case",
+        "confidence": "advisory"
+      },
+      {
+        "id": "pp1v8_s2-case",
+        "net": "PP1V8_S2",
+        "mode": "resistance",
+        "unit": "kΩ",
+        "lower": 3,
+        "upper": 3,
+        "polarity": "Unknown",
+        "operating": "Unknown",
+        "board": "820-02918",
+        "source": "a2992-s2-case",
+        "confidence": "advisory"
+      }
+    ],
+    "notes": [
+      "Net and pad mappings were checked against the supplied boardview and paired schematic. Schematic revision 4.0.0 does not establish the printed PCB revision.",
+      "Use the verified file pair and confirm the printed PCB number and revision to copy individual checks into Quick Log. Physical accessibility and good-board measurement ranges remain unknown.",
+      "Start with the main bus and 3.8 V always-on supply. Continue with the remaining always-on and standby supplies. Check AWAKE during a commanded wake and clarify the mode of any prior OL reading."
+    ],
+    "checkedFiles": {
+      "board": "ec7818a4ad20f39485c3bc04fe56b8365bc398c2debef41d95e93e28197f596d",
+      "schematic": "1dc7e752160f8ccd934a5fbf3541f1a49fe1e133e80b16860b8999f155d962b2"
+    }
+  },
+  {
+    "schema": 1,
+    "rules": 1,
+    "id": "apple.820-02098.no-power.draft",
+    "version": "0.1",
+    "title": "A2442 · 820-02098 draft",
+    "status": "draft",
+    "boards": [
+      {
+        "pcb": "820-02098",
+        "revisions": []
+      }
+    ],
+    "steps": [],
+    "sources": [
+      {
+        "id": "guide",
+        "title": "TraceKit Guided Diagnostics implementation guide",
+        "url": null,
+        "conditions": "Candidate PCB family and rail names. Exact revisions and measurement conditions require verification."
+      }
+    ],
+    "references": [],
+    "notes": [
+      "Review PPDCIN_AON, PPBUS_AON, PP3V8_AON, local USB-C controller supplies, PP1V8_AON, PP3V3_AON and PP5V_S2_MAIN against the exact schematic.",
+      "Verify conditional AWAKE, S1 and SoC rails against the matching PCB and configuration."
+    ]
+  },
+  {
+    "schema": 1,
+    "rules": 1,
+    "id": "apple.820-01949.no-power.draft",
+    "version": "0.1",
+    "title": "MacBook 820-01949 draft",
+    "status": "draft",
+    "boards": [
+      {
+        "pcb": "820-01949",
+        "revisions": []
+      }
+    ],
+    "steps": [
+      {
+        "id": "bus-resistance",
+        "title": "Unpowered main bus to ground",
+        "goal": "PPBUS_G3H · PDF page 108. Disconnect all power and verify residual voltage before checking resistance.",
+        "mode": "resistance",
+        "role": "bus",
+        "net": "PPBUS_G3H",
+        "schematicPage": 108,
+        "candidates": [
+          {
+            "pin": {
+              "reference": "C3501_VWR",
+              "pin": "1",
+              "net": "PPBUS_G3H"
+            },
+            "access": "Unknown",
+            "reason": "Rail-side pad of a capacitor to ground"
+          },
+          {
+            "pin": {
+              "reference": "C3500_VWR",
+              "pin": "1",
+              "net": "PPBUS_G3H"
+            },
+            "access": "Unknown",
+            "reason": "Same rail, alternate capacitor"
+          }
+        ]
+      },
+      {
+        "id": "dc-input",
+        "title": "Board input path",
+        "goal": "PPDCIN_G3H · PDF page 53. Check the input with the chosen source connected and verified ground.",
+        "mode": "dcVoltage",
+        "role": "input",
+        "net": "PPDCIN_G3H",
+        "schematicPage": 53,
+        "candidates": [
+          {
+            "pin": {
+              "reference": "C7000",
+              "pin": "1",
+              "net": "PPDCIN_G3H"
+            },
+            "access": "Unknown",
+            "reason": "Rail-side pad of a capacitor to ground"
+          },
+          {
+            "pin": {
+              "reference": "C7002",
+              "pin": "1",
+              "net": "PPDCIN_G3H"
+            },
+            "access": "Unknown",
+            "reason": "Same rail, alternate capacitor"
+          }
+        ]
+      },
+      {
+        "id": "main-bus",
+        "title": "Main bus voltage",
+        "goal": "PPBUS_G3H · PDF page 108. Check whether the system bus is present for this charger and battery state.",
+        "mode": "dcVoltage",
+        "role": "bus",
+        "net": "PPBUS_G3H",
+        "schematicPage": 108,
+        "candidates": [
+          {
+            "pin": {
+              "reference": "C3501_VWR",
+              "pin": "1",
+              "net": "PPBUS_G3H"
+            },
+            "access": "Unknown",
+            "reason": "Rail-side pad of a capacitor to ground"
+          },
+          {
+            "pin": {
+              "reference": "C3500_VWR",
+              "pin": "1",
+              "net": "PPBUS_G3H"
+            },
+            "access": "Unknown",
+            "reason": "Same rail, alternate capacitor"
+          }
+        ]
+      },
+      {
+        "id": "always-on",
+        "title": "3.3 V always-on supply",
+        "goal": "PP3V3_G3H · PDF page 58. Check the regulator output and confirm its enable conditions in the schematic.",
+        "mode": "dcVoltage",
+        "role": "rail",
+        "net": "PP3V3_G3H",
+        "schematicPage": 58,
+        "candidates": [
+          {
+            "pin": {
+              "reference": "C7665",
+              "pin": "1",
+              "net": "PP3V3_G3H"
+            },
+            "access": "Unknown",
+            "reason": "Rail-side pad of a capacitor to ground"
+          },
+          {
+            "pin": {
+              "reference": "C7670",
+              "pin": "1",
+              "net": "PP3V3_G3H"
+            },
+            "access": "Unknown",
+            "reason": "Same rail, alternate capacitor"
+          }
+        ]
+      },
+      {
+        "id": "sleep-supply",
+        "title": "1.8 V sleep supply",
+        "goal": "PP1V8_SLPS2R · PDF page 103. Confirm when this supply is expected active. The first point is on the bookmarked page.",
+        "mode": "dcVoltage",
+        "role": "rail",
+        "net": "PP1V8_SLPS2R",
+        "schematicPage": 103,
+        "candidates": [
+          {
+            "pin": {
+              "reference": "C3102_R",
+              "pin": "1",
+              "net": "PP1V8_SLPS2R"
+            },
+            "access": "Unknown",
+            "reason": "Rail-side pad of a capacitor to ground"
+          },
+          {
+            "pin": {
+              "reference": "C3102_T",
+              "pin": "1",
+              "net": "PP1V8_SLPS2R"
+            },
+            "access": "Unknown",
+            "reason": "Same rail, alternate capacitor"
+          }
+        ]
+      },
+      {
+        "id": "standby",
+        "title": "3.3 V standby supply",
+        "goal": "PP3V3_S5 · PDF page 11. Confirm the S5 conditions for this reading.",
+        "mode": "dcVoltage",
+        "role": "rail",
+        "net": "PP3V3_S5",
+        "schematicPage": 11,
+        "candidates": [
+          {
+            "pin": {
+              "reference": "C1207",
+              "pin": "1",
+              "net": "PP3V3_S5"
+            },
+            "access": "Unknown",
+            "reason": "Rail-side pad of a capacitor to ground"
+          },
+          {
+            "pin": {
+              "reference": "C1208",
+              "pin": "1",
+              "net": "PP3V3_S5"
+            },
+            "access": "Unknown",
+            "reason": "Same rail, alternate capacitor"
+          }
+        ],
+        "operating": "Standby"
+      },
+      {
+        "id": "awake",
+        "title": "1.8 V awake supply",
+        "goal": "PP1V8_AWAKE · PDF page 29. Measure during a commanded wake.",
+        "mode": "dcVoltage",
+        "role": "rail",
+        "net": "PP1V8_AWAKE",
+        "schematicPage": 29,
+        "candidates": [
+          {
+            "pin": {
+              "reference": "C4521",
+              "pin": "1",
+              "net": "PP1V8_AWAKE"
+            },
+            "access": "Unknown",
+            "reason": "Rail-side pad of a capacitor to ground"
+          },
+          {
+            "pin": {
+              "reference": "C4522",
+              "pin": "1",
+              "net": "PP1V8_AWAKE"
+            },
+            "access": "Unknown",
+            "reason": "Same rail, alternate capacitor"
+          }
+        ],
+        "operating": "Wake commanded"
+      }
+    ],
+    "references": [],
+    "checkedFiles": {
+      "board": "d42d8f1241b25ab2dd7934f17cf8f9f5b2f7c7090eb6c7cacf8a2057733d69bc",
+      "schematic": "12811dc7bcc98c0d519cf8007975de1310d1ee8ca1603cbfe98211d9c80e29af"
+    },
+    "sources": [
+      {
+        "id": "file-pair",
+        "title": "820-01949 boardview and schematic",
+        "conditions": "Connectivity and PDF bookmarks checked. Verify printed revision, physical access, and expected voltage under the current power state."
+      }
+    ],
+    "notes": [
+      "Start with the generic No Power session. Choose the file-matched draft for this board’s input, main bus, always-on, standby and wake checks.",
+      "The net names and PDF bookmarks come from the matched pair. Expected electrical ranges and physical probe access remain unverified."
+    ]
+  }
+]

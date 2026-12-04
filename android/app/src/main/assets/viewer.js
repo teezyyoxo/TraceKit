@@ -2749,7 +2749,7 @@
 
   var FORMAT_LABELS = {
     "tvw": "TVW", "tvw-compal": "TVW (Compal)", "fz": "ASUS FZ",
-    "xzzpcb": "XZZ PCB", "xzz": "XZZ PCB", "gencad": "GenCAD", "brd": "BRD",
+    "xzzpcb": "XZZ PCB", "xzz": "XZZ PCB", "gencad": "GenCAD", "brd": "BRD", "bvr": "BVR",
     "asc": "eM-Test ASC", "bv": "BV"
   };
 

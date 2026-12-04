@@ -707,6 +707,8 @@
     setAppearance: setAppearance,
     setWorkspaceBoard: setWorkspaceBoard,
     showBoardNote: showBoardNote,
+    showDiagnosticPoint: showDiagnosticPoint,
+    searchDiagnosticNet: searchDiagnosticNet,
     showAbout: openAbout,
     setBoardMarkupEditing: setBoardMarkupEditing,
     navigateMarkup: navigateMarkup,
@@ -3696,7 +3698,7 @@
 
   var FORMAT_LABELS = {
     "tvw": "TVW", "tvw-compal": "TVW (Compal)", "fz": "ASUS FZ",
-    "xzzpcb": "XZZ PCB", "xzz": "XZZ PCB", "gencad": "GenCAD", "brd": "BRD",
+    "xzzpcb": "XZZ PCB", "xzz": "XZZ PCB", "gencad": "GenCAD", "brd": "BRD", "bvr": "BVR",
     "asc": "eM-Test ASC", "bv": "BV"
   };
 
@@ -3914,6 +3916,7 @@
   function setWorkspaceBoard(id) {
     workspaceBoardID = id;
     boardNotes.disabled = !id || !board;
+    document.getElementById("bv-diagnostics").disabled = !id || !board;
     document.getElementById("bv-board-markup").disabled = !id || !board;
     scheduleRender();
   }
@@ -3952,10 +3955,10 @@
         var height = Math.min(rect.bottom, Math.ceil(bounds.bottom)) - y;
         return [x - rect.left, y - rect.top, width, height];
       }).filter(function (bounds) { return bounds[2] > 0 && bounds[3] > 0; });
-    var key = workspaceBoardID + ":" + side + ":" + pose.join(",") + ":" + view.rot + ":" + occlusions.join(";");
+    var key = workspaceBoardID + ":" + side + ":" + pose.join(",") + ":" + occlusions.join(";");
     if (key === markupViewportKey) return;
     markupViewportKey = key;
-    workspace.markupViewport(workspaceBoardID, side, pose, view.rot, occlusions);
+    workspace.markupViewport(workspaceBoardID, side, pose, occlusions);
   }
 
   function noteTarget() {
@@ -3967,6 +3970,50 @@
     }
     var net = netName(hlNet);
     return net ? { net: net } : {};
+  }
+
+  var diagnosticSelection;
+  function showDiagnosticPoint(id, target) {
+    if (id !== workspaceBoardID || !board) return;
+    if (!target) {
+      if (diagnosticSelection && sel === diagnosticSelection) {
+        sel = null;
+        setHighlight(-1, false);
+        closePanel();
+        updateFlyout();
+        scheduleRender();
+      }
+      diagnosticSelection = null;
+      return;
+    }
+
+    var net = target.netID;
+    if (board.nets[net] !== target.net) return;
+    var components = board.comps.filter(function (c) { return c.ref === target.reference; });
+    if (components.length !== 1 || components[0].layer !== target.side) return;
+    var component = components[0];
+    var pins = [];
+    component.pins.forEach(function (pin, i) {
+      if (String(pin.name) === target.pin) pins.push(i);
+    });
+    if (pins.length !== 1 || board.pinNet[component.pinStart + pins[0]] !== net) return;
+    suppressProbe = true;
+    selectComp(board.comps.indexOf(component), pins[0], false, "net");
+    suppressProbe = false;
+    diagnosticSelection = sel;
+    var index = component.pinStart + pins[0];
+    centerOn(board.pinX[index], board.pinY[index], view.k);
+  }
+
+  function searchDiagnosticNet(id, name) {
+    if (id !== workspaceBoardID || !board) return;
+    if (name && board.nets.filter(function (net) { return net === name; }).length === 1) {
+      showBoardNote(id, { net: name });
+    } else {
+      elSearch.value = name || "";
+      elSearch.focus();
+      elSearch.dispatchEvent(new Event("input", { bubbles: true }));
+    }
   }
 
   function showBoardNote(id, target) {
@@ -4164,6 +4211,9 @@
     });
     document.getElementById("bv-settings").addEventListener("click", function () { workspace.openSettings(); });
     deviceAppearance.addEventListener("change", applyInterfaceTheme);
+    document.getElementById("bv-diagnostics").addEventListener("click", function () {
+      if (board && workspaceBoardID) workspace.openDiagnostics(workspaceBoardID);
+    });
     boardNotes.addEventListener("click", function () {
       if (board && workspaceBoardID) workspace.openBoardNotes(workspaceBoardID, noteTarget());
     });

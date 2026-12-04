@@ -80,6 +80,7 @@ _EXT_FORMAT = {
     ".brd": "brd",
     ".brd2": "brd",
     ".bv": "brd",
+    ".bvr": "bvr",
     ".tvw": "tvw",
     ".fz": "fz",
     ".pcb": "xzzpcb",
@@ -247,6 +248,8 @@ def _open_board(path: str, key: Optional[str]) -> str:
     # Shape geometry is immutable after parsing, so cache its local bounds.
     shape_bbox_cache: Dict[str, Tuple[float, float, float, float]] = {}
 
+    pin_layers = getattr(model, "pin_layers", {})
+
     # Unit scale up front (the same heuristic meta.units_per_mm reports
     # below) so _component_outline's pad rule sees what the desktop
     # canvas sees; the outline rule has mm-based terms.
@@ -289,6 +292,8 @@ def _open_board(path: str, key: Optional[str]) -> str:
                     "y": wy,
                     "net": pin_net.get((refdes, name), -1),
                 })
+                if (refdes, name) in pin_layers:
+                    pins[-1]["layer"] = _layer_index(pin_layers[(refdes, name)])
                 if wx < pin_minx:
                     pin_minx = wx
                 if wx > pin_maxx:

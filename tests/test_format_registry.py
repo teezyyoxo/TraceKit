@@ -62,7 +62,7 @@ class FormatTableTests(unittest.TestCase):
         # a drifted set here means one of them went stale.
         self.assertEqual(
             boardview.ALL_EXTS,
-            frozenset({".cad", ".brd", ".brd2", ".bv", ".tvw", ".fz",
+            frozenset({".cad", ".brd", ".brd2", ".bv", ".bvr", ".tvw", ".fz",
                        ".pcb", ".asc"}),
         )
 

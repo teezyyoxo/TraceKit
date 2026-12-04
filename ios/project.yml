@@ -11,7 +11,7 @@ configFiles:
 settings:
   base:
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "0.0.2"
+    MARKETING_VERSION: "0.0.3"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -63,6 +63,7 @@ targets:
               - com.thermetery.boardview.xzzpcb
               - com.thermetery.boardview.gencad
               - com.thermetery.boardview.brd
+              - com.thermetery.boardview.bvr
               - com.thermetery.boardview.asc
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: com.thermetery.boardview.tvw
@@ -85,6 +86,10 @@ targets:
             UTTypeDescription: OpenBoardView ASCII boardview
             UTTypeConformsTo: [public.data]
             UTTypeTagSpecification: {public.filename-extension: [brd, brd2, bv]}
+          - UTTypeIdentifier: com.thermetery.boardview.bvr
+            UTTypeDescription: BVR boardview
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification: {public.filename-extension: [bvr]}
           - UTTypeIdentifier: com.thermetery.boardview.asc
             UTTypeDescription: eM-Test Expert ICT member file
             UTTypeConformsTo: [public.data]
@@ -102,11 +107,34 @@ targets:
         script: "\"$PROJECT_DIR/build_kernels.sh\"\n"
         shell: /bin/bash
         basedOnDependencyAnalysis: false
+  TraceKitTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/Unit]
+    dependencies:
+      - target: TraceKit
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      PRODUCT_BUNDLE_IDENTIFIER: $(TRACEKIT_BUNDLE_IDENTIFIER).tests
+  TraceKitUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests/UI]
+    dependencies:
+      - target: TraceKit
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      PRODUCT_BUNDLE_IDENTIFIER: $(TRACEKIT_BUNDLE_IDENTIFIER).uitests
 schemes:
   TraceKit:
     build:
       targets:
         TraceKit: all
+    test:
+      config: Debug
+      targets:
+        - TraceKitTests
+        - TraceKitUITests
     run:
       config: Debug
     archive:

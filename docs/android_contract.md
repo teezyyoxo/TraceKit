@@ -221,7 +221,7 @@ how the renderer is developed and tested without Android.
   JS needs no network). `addJavascriptInterface(bridge, "Android")`.
 - SAF `ACTION_OPEN_DOCUMENT` + two manifest `ACTION_VIEW` intent filters so
   the app is offered as "open with" for
-  `.tvw/.fz/.pcb/.cad/.brd/.brd2/.bv/.asc`: (1) a `pathPattern` filter
+  `.tvw/.fz/.pcb/.cad/.brd/.brd2/.bv/.bvr/.asc`: (1) a `pathPattern` filter
   (`file`/`content`, `*/*`) for URIs that carry the file name in their
   path, and (2) a `content` + `application/octet-stream` filter with no
   host/pathPattern for opaque-id documents (Downloads root `msf:<id>`,

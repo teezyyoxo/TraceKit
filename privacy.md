@@ -10,6 +10,10 @@ The Library keeps its own copies of saved boards and imported PDFs in Applicatio
 
 Open Recent keeps up to ten successful opens. The list stores the file or folder name, format, last-opened time, and a bookmark to the source when possible. When a Files hand-off cannot be bookmarked, the app may keep a private copy, up to 256 MiB total. The recent list and retained copies are excluded from device backup. Remove a recent entry to delete its retained copy, or use Clear Recent to remove all entries. Deleting the app removes its private data. Files you place directly in its Documents folder are managed by iOS and remain subject to your device's backup settings.
 
+## Diagnostic sessions
+
+Guided Diagnostics keeps readings, setup, notes, and document fingerprints in Application Support. Sessions are excluded from backups. TraceKit generates Markdown and CSV reports locally when you choose Share. Reports omit filesystem paths, fingerprints, and free-form bench details by default. The share sheet passes files to the destination you select.
+
 ## Decryption keys
 
 TraceKit ships with no keys. The app stores a key in its private Application Support directory only if you choose to remember it. Remembered keys are excluded from device backup and can be cleared in the key manager.

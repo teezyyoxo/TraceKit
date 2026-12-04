@@ -84,6 +84,18 @@ PY
 
 Place the file in a local Files location and choose it with the app's **Open** button. Search for `U7000`, select its `TEST_RAIL` pin, and confirm the net lists both components. Search for `TEST_RAIL` directly as well. Pan, zoom, fit, switch sides, mirror, and rotate the board. Use an authorized Apple BRD to verify real-world compatibility separately.
 
+## Guided Diagnostics tests
+
+Run the shared TraceKit scheme on an installed iPad Simulator.
+
+```sh
+xcodebuild -workspace TraceKit.xcworkspace -scheme TraceKit \
+  -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5)' \
+  -parallel-testing-enabled NO test
+```
+
+The tests cover locale-aware meter readings, power and hazard gates, rule branching, exact pin resolution, session history, exports, PencilKit coordinate transforms, and resuming a diagnostic session on the practice board. For a physical check, draw on distinct pads on both sides. In **Both Sides**, use **Flip** and verify each stroke stays on its pad. Repeat with pan, zoom, and single-side flips.
+
 ## Desktop and Android
 
 Run the inherited desktop viewer with `python -m src.viewer`. It uses Tk and can use optional acceleration packages from `requirements.txt`. See [desktop packaging](../packaging/README.md) for Windows and [Android setup](../android/README.md) for Gradle and SDK requirements.

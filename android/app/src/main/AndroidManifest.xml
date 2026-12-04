@@ -29,7 +29,7 @@
                     in the URI path — file:// URIs, and content:// URIs
                     whose document id embeds the path (e.g. the
                     ExternalStorageProvider's "primary:Download/x.tvw").
-                    Covers .tvw .fz .pcb .cad .brd .brd2 .bv .asc.
+                    Covers .tvw .fz .pcb .cad .brd .brd2 .bv .bvr .asc.
                     pathPattern globs are non-greedy, so each extension gets
                     extra-dot variants to match names like "rev1.01.tvw".
                     (.asc: a lone member of a directory-shaped eM-Test set
@@ -52,7 +52,7 @@
                     downloads and many file managers hand out content://
                     URIs with an opaque document id, so no pathPattern can
                     match. Extensions the system has no MIME mapping for
-                    (.tvw .fz .pcb .cad .brd .brd2 .bv) are typed
+                    (.tvw .fz .pcb .cad .brd .brd2 .bv .bvr) are typed
                     application/octet-stream; we accept that MIME type for
                     any content:// URI and MainActivity.handleIncomingUri
                     gates on the DISPLAY_NAME extension instead (unsupported
@@ -94,6 +94,9 @@
                 <data android:pathPattern=".*\\.bv" />
                 <data android:pathPattern=".*\\..*\\.bv" />
                 <data android:pathPattern=".*\\..*\\..*\\.bv" />
+                <data android:pathPattern=".*\\.bvr" />
+                <data android:pathPattern=".*\\..*\\.bvr" />
+                <data android:pathPattern=".*\\..*\\..*\\.bvr" />
                 <data android:pathPattern=".*\\.asc" />
                 <data android:pathPattern=".*\\..*\\.asc" />
                 <data android:pathPattern=".*\\..*\\..*\\.asc" />

@@ -69,9 +69,9 @@ class MainActivity : ComponentActivity() {
          *  The opaque-id (application/octet-stream) filter cannot check the
          *  name, so handleIncomingUri gates on this list instead. */
         private val SUPPORTED_EXTENSIONS =
-            setOf("tvw", "fz", "pcb", "cad", "brd", "brd2", "bv", "asc")
+            setOf("tvw", "fz", "pcb", "cad", "brd", "brd2", "bv", "bvr", "asc")
         private const val SUPPORTED_EXTENSIONS_HINT =
-            ".tvw .fz .pcb .cad .brd .brd2 .bv .asc"
+            ".tvw .fz .pcb .cad .brd .brd2 .bv .bvr .asc"
 
         /** What counts as a file extension for the gate: a short
          *  alphanumeric suffix with at least one letter. "rev1.0",

@@ -79,6 +79,8 @@ Root: HKCU; Subkey: "Software\Classes\.brd2"; ValueType: string; ValueData: "The
 Root: HKCU; Subkey: "Software\Classes\.brd2\OpenWithProgids"; ValueType: string; ValueName: "ThermeteryBoardviewer.Board"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.bv"; ValueType: string; ValueData: "ThermeteryBoardviewer.Board"; Flags: createvalueifdoesntexist; Check: CanAssociate('.bv')
 Root: HKCU; Subkey: "Software\Classes\.bv\OpenWithProgids"; ValueType: string; ValueName: "ThermeteryBoardviewer.Board"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.bvr"; ValueType: string; ValueData: "ThermeteryBoardviewer.Board"; Flags: createvalueifdoesntexist; Check: CanAssociate('.bvr')
+Root: HKCU; Subkey: "Software\Classes\.bvr\OpenWithProgids"; ValueType: string; ValueName: "ThermeteryBoardviewer.Board"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.tvw"; ValueType: string; ValueData: "ThermeteryBoardviewer.Board"; Flags: createvalueifdoesntexist; Check: CanAssociate('.tvw')
 Root: HKCU; Subkey: "Software\Classes\.tvw\OpenWithProgids"; ValueType: string; ValueName: "ThermeteryBoardviewer.Board"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.fz"; ValueType: string; ValueData: "ThermeteryBoardviewer.Board"; Flags: createvalueifdoesntexist; Check: CanAssociate('.fz')
@@ -103,14 +105,14 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   I: Integer;
-  Exts: array[0..7] of String;
+  Exts: array[0..8] of String;
   Key, Current: String;
 begin
   if CurUninstallStep = usUninstall then begin
     Exts[0] := '.cad'; Exts[1] := '.brd'; Exts[2] := '.brd2';
     Exts[3] := '.bv'; Exts[4] := '.tvw'; Exts[5] := '.fz';
-    Exts[6] := '.pcb'; Exts[7] := '.asc';
-    for I := 0 to 7 do begin
+    Exts[6] := '.pcb'; Exts[7] := '.asc'; Exts[8] := '.bvr';
+    for I := Low(Exts) to High(Exts) do begin
       Key := 'Software\Classes\' + Exts[I];
       if RegQueryStringValue(HKCU, Key, '', Current) and
          (Current = 'ThermeteryBoardviewer.Board') then

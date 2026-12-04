@@ -32,6 +32,7 @@ PYTHON_MODULES=(
     "src/parsers/__init__.py"
     "src/parsers/boardview.py"
     "src/parsers/gencad_parser.py"
+    "src/parsers/bvr_parser.py"
     "src/parsers/brd_parser.py"
     "src/parsers/asc_parser.py"
     "src/parsers/tvw_parser.py"

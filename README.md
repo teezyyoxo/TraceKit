@@ -3,13 +3,14 @@
 > [!NOTE]
 > TraceKit is a fork of [Thermetery Boardview](https://github.com/Thermetery-Technology-LLC/thermetery-boardview) by [Thermetery Technology LLC](https://github.com/Thermetery-Technology-LLC).
 
-TraceKit is an offline boardview and schematic workspace for electronics repair on iPhone and iPad. Version **0.0.2 (build 1)** targets iOS and iPadOS 15.0 or later. Try the included practice files or bring your own.
+TraceKit is an offline boardview and schematic workspace for electronics repair on iPhone and iPad. Version **0.0.3 (build 1)** targets iOS and iPadOS 15.0 or later. Try the included practice files or bring your own.
 
 ## What you can do
 
 - **Inspect boards.** Highlight several search results, follow connected pins, and navigate with the overview map. Flip between board sides or show both sides together.
 - **Keep a local library.** Open a saved board with one tap, or group a boardview and schematic under a name. Library files, groups, and links stay available offline across app updates.
 - **Cross-probe a pair.** Open **PDF References** to look up a board selection using PDF text or on-device recognition on scanned pages. Tap a label in the schematic to find it on the board.
+- **Run guided diagnostics.** Open **Diagnostics → New session** for the offline No Power workflow. Confirm bench setup, locate same-net pads, and export readings and findings.
 - **Annotate your work.** Save location-linked text notes and draw with Apple Pencil on either board side or on schematic pages. Library copies retain markup between sessions.
 - **Customize the workspace.** Choose System, Light, Dark, or Workbench for the interface. Set the board palette separately and color-code components by type.
 
@@ -25,6 +26,7 @@ Use **Library → Add** to import a board file, board folder, or PDF, or to crea
 | --- | --- | --- |
 | GENCAD 1.4 | `.cad` | Mentor and Teradyne ASCII boardviews |
 | OpenBoardView BRD | `.brd`, `.brd2`, `.bv` | BRD2 and supported plain or encoded legacy BRD variants |
+| BVR boardview | `.bvr` | BVRAW formats 1 and 3 |
 | Teboview, Gigabyte | `.tvw` | Pin and net data plus routed traces where available |
 | Teboview, Compal and Lenovo | `.tvw` | Automatically identified variant with connector and chip decoding |
 | Allegro Extracta | `.fz` | ASRock zlib and ASUS RC6 with zlib. Encrypted ASUS files require an FZ key. |

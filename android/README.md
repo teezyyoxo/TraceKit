@@ -119,7 +119,7 @@ adb shell pm query-activities -a android.intent.action.VIEW -t application/octet
   filters, because Android matches filters on the URI, not on the
   document's display name:
   1. **Name-pattern filter** — `file`/`content` scheme, `mimeType */*`,
-     `pathPattern` globs for `.tvw .fz .pcb .cad .brd .brd2 .bv .asc`
+     `pathPattern` globs for `.tvw .fz .pcb .cad .brd .brd2 .bv .bvr .asc`
      (with extra-dot variants, since the globs are non-greedy). Matches
      whenever the file name is in the URI path: every `file://` URI and
      `content://` URIs whose document id embeds the path (e.g.
@@ -138,7 +138,7 @@ adb shell pm query-activities -a android.intent.action.VIEW -t application/octet
      Google Drive, Chrome/Discord/Telegram downloads and many file managers
      expose opaque document ids, so no pathPattern can match. Extensions
      Android has no MIME mapping for (`.tvw .fz .pcb .cad .brd .brd2
-     .bv`) are typed `application/octet-stream`, and this filter makes
+     .bv .bvr`) are typed `application/octet-stream`, and this filter makes
      Boardview appear in the chooser for them. Known gaps: `.asc` has a
      `MimeTypeMap` mapping, so it is not typed octet-stream and an
      opaque-id `.asc` is not offered — moot, because a lone `.asc` only ever shows the folder hint;
@@ -151,7 +151,7 @@ adb shell pm query-activities -a android.intent.action.VIEW -t application/octet
   1–5 alphanumerics with at least one letter (`rev1.0`, `Z4.1`,
   `820-1234_rev1.01` have none). A name whose extension is not one of the
   eight above is refused with "`<name>` is not a supported boardview (.tvw
-  .fz .pcb .cad .brd .brd2 .bv .asc)" before anything is copied; a name
+  .fz .pcb .cad .brd .brd2 .bv .bvr .asc)" before anything is copied; a name
   with **no** extension falls through to the parser's content sniffing
   (`dump.v2`-style names are still refused). The `DISPLAY_NAME`/`SIZE`
   query, the gate and the copy all run on the worker thread — Drive and

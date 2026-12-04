@@ -209,7 +209,6 @@ final class MarkupCanvas: PKCanvasView {
     private let drawingsDelegate = CanvasDelegate()
     private var surface: String?
     private var projection = CGAffineTransform.identity
-    private var boardLayout: BoardInkEditLayout?
     private var displayed: Data?
     private var pendingCommit: DispatchWorkItem?
     private(set) var usingTool = false
@@ -266,7 +265,7 @@ final class MarkupCanvas: PKCanvasView {
 
     fileprivate func project(_ pose: BoardInkPose) {
         surface = pose.surface
-        boardLayout = BoardInkEditLayout(pose: pose)
+        projection = pose.projection
         refresh()
     }
 
@@ -275,11 +274,7 @@ final class MarkupCanvas: PKCanvasView {
         pendingCommit?.cancel()
         pendingCommit = nil
         let saved = markup.drawing(on: surface)
-        if let boardLayout {
-            drawing = boardLayout.project(saved, anchors: markup.anchors(on: surface))
-        } else {
-            drawing = saved.transformed(using: projection)
-        }
+        drawing = saved.transformed(using: projection)
         displayed = drawing.dataRepresentation()
     }
 
@@ -307,12 +302,7 @@ final class MarkupCanvas: PKCanvasView {
         let snapshot = drawing.dataRepresentation()
         guard snapshot != displayed else { return }
         displayed = snapshot
-        if let boardLayout {
-            let saved = boardLayout.save(drawing)
-            markup.commit(saved.drawing, anchors: saved.anchors, on: surface, from: self)
-        } else {
-            markup.commit(drawing.transformed(using: projection.inverted()), on: surface, from: self)
-        }
+        markup.commit(drawing.transformed(using: projection.inverted()), on: surface, from: self)
     }
 
     override func didMoveToWindow() {
@@ -467,24 +457,8 @@ extension UIViewController {
 fileprivate struct BoardInkPose: Equatable {
     let surface: String
     let projection: CGAffineTransform
-    let rotation: CGFloat
 
     var zoom: CGFloat { hypot(projection.a, projection.b) }
-
-    func transform(at anchor: BoardInkAnchor) -> CGAffineTransform {
-        // Follow the board at the anchor, and preserve the handwriting's
-        // orientation as each face is flipped or mirrored.
-        let scale = zoom
-        let x = surface == "bottom" ? -scale : scale
-        let cosine = cos(rotation)
-        let sine = sin(rotation)
-        let linear = CGAffineTransform(a: x * cosine, b: x * sine,
-                                       c: -scale * sine, d: scale * cosine, tx: 0, ty: 0)
-        let destination = anchor.point.applying(projection)
-        let origin = anchor.point.applying(linear)
-        return linear.concatenating(CGAffineTransform(translationX: destination.x - origin.x,
-                                                     y: destination.y - origin.y))
-    }
 }
 
 private enum BoardInkGrouping {
@@ -521,68 +495,16 @@ private enum BoardInkGrouping {
     }
 }
 
-private final class BoardInkEditLayout {
-    private let pose: BoardInkPose
-    private var existing: [Date: BoardInkAnchor] = [:]
-    private var rendered: [BoardInkAnchor: CGRect] = [:]
-
-    init(pose: BoardInkPose) { self.pose = pose }
-
-    func project(_ drawing: PKDrawing, anchors saved: [BoardInkAnchor]?) -> PKDrawing {
-        existing.removeAll()
-        rendered.removeAll()
-        let strokes = drawing.strokes
-        let anchors = BoardInkGrouping.anchors(for: strokes, saved: saved)
-        return PKDrawing(strokes: zip(strokes, anchors).flatMap { stroke, anchor in
-            let projected = PKDrawing(strokes: [stroke]).transformed(using: pose.transform(at: anchor))
-            for stroke in projected.strokes { track(stroke, at: anchor) }
-            return projected.strokes
-        })
-    }
-
-    func save(_ drawing: PKDrawing) -> (drawing: PKDrawing, anchors: [BoardInkAnchor]) {
-        let previous = existing
-        existing.removeAll()
-        rendered.removeAll()
-        let visible = drawing.strokes
-        // The path creation date also identifies fragments left by the eraser.
-        for stroke in visible {
-            if let anchor = previous[stroke.path.creationDate] { track(stroke, at: anchor) }
-        }
-        let inverse = pose.projection.inverted()
-        var strokes: [PKStroke] = []
-        var anchors: [BoardInkAnchor] = []
-        for stroke in visible {
-            let bounds = stroke.renderBounds
-            let anchor = existing[stroke.path.creationDate]
-                ?? BoardInkGrouping.nearby(to: bounds, in: rendered, zoom: pose.zoom)
-                ?? BoardInkAnchor(CGPoint(x: bounds.midX, y: bounds.midY).applying(inverse))
-            let saved = PKDrawing(strokes: [stroke]).transformed(using: pose.transform(at: anchor).inverted())
-            strokes.append(contentsOf: saved.strokes)
-            anchors.append(contentsOf: repeatElement(anchor, count: saved.strokes.count))
-            track(stroke, at: anchor)
-        }
-        return (PKDrawing(strokes: strokes), anchors)
-    }
-
-    private func track(_ stroke: PKStroke, at anchor: BoardInkAnchor) {
-        existing[stroke.path.creationDate] = anchor
-        rendered[anchor] = rendered[anchor, default: .null].union(stroke.renderBounds)
-    }
-}
-
 /// Displays a board-space image of committed ink. Camera changes transform
 /// the layer directly, independently of PencilKit's editable canvas tiles.
 private final class BoardInkSurface {
     private final class InkImage {
-        let anchor: BoardInkAnchor
         let drawing: PKDrawing
         let bounds: CGRect
         let layer = CALayer()
         var imageScale: CGFloat = 0
 
-        init(anchor: BoardInkAnchor, drawing: PKDrawing) {
-            self.anchor = anchor
+        init(drawing: PKDrawing) {
             self.drawing = drawing
             bounds = drawing.bounds.integral.insetBy(dx: -2, dy: -2)
             layer.anchorPoint = .zero
@@ -640,7 +562,7 @@ private final class BoardInkSurface {
             images = order.compactMap { anchor in
                 let drawing = PKDrawing(strokes: groups[anchor] ?? [])
                 guard !drawing.bounds.isEmpty else { return nil }
-                return InkImage(anchor: anchor, drawing: drawing)
+                return InkImage(drawing: drawing)
             }
             images.forEach { layer.addSublayer($0.layer) }
             needsImage = false
@@ -654,7 +576,9 @@ private final class BoardInkSurface {
                 image.imageScale = target
                 image.layer.contents = image.drawing.image(from: image.bounds, scale: target).cgImage
             }
-            let transform = pose.transform(at: image.anchor)
+            // Align every stroke point with the board, including the renderer's
+            // per-side reflection and its in-place 180° turn in Both Sides.
+            let transform = pose.projection
             image.layer.position = image.bounds.origin.applying(transform)
             image.layer.setAffineTransform(CGAffineTransform(a: transform.a, b: transform.b,
                                                              c: transform.c, d: transform.d, tx: 0, ty: 0))
@@ -779,10 +703,10 @@ final class BoardMarkupOverlay: UIView, UIGestureRecognizerDelegate {
     }
 
     func show(_ surface: String, in frame: CGRect, projection: CGAffineTransform,
-              secondProjection: CGAffineTransform?, rotation: CGFloat, occlusions: [CGRect]) {
+              secondProjection: CGAffineTransform?, occlusions: [CGRect]) {
         self.frame = frame
-        let newPose = BoardInkPose(surface: surface, projection: projection, rotation: rotation)
-        let newBottom = secondProjection.map { BoardInkPose(surface: "bottom", projection: $0, rotation: rotation) }
+        let newPose = BoardInkPose(surface: surface, projection: projection)
+        let newBottom = secondProjection.map { BoardInkPose(surface: "bottom", projection: $0) }
         primaryInk.show(newPose)
         secondaryInk.show(newBottom)
         if newPose != pose || newBottom != bottomPose {

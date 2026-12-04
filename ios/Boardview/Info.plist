@@ -22,6 +22,7 @@
 				<string>com.thermetery.boardview.xzzpcb</string>
 				<string>com.thermetery.boardview.gencad</string>
 				<string>com.thermetery.boardview.brd</string>
+				<string>com.thermetery.boardview.bvr</string>
 				<string>com.thermetery.boardview.asc</string>
 			</array>
 		</dict>
@@ -150,6 +151,23 @@
 					<string>brd</string>
 					<string>brd2</string>
 					<string>bv</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>BVR boardview</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.thermetery.boardview.bvr</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>bvr</string>
 				</array>
 			</dict>
 		</dict>

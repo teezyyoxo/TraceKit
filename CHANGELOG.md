@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.3 (build 1) — 2026-12-04
+
+- Added **Diagnostics → No Power** on iPhone and iPad. Sessions save locally and include grouped bench checks, Quick Log, measurement corrections, and evidence history.
+- Added meter-mode, power-state, and probe confirmations, plus a powered-test pause when a hazard or near-baseline main bus reading is recorded. Findings and suggested checks use versioned offline rules.
+- Added exact-net probe selection, side-aware pad highlighting, schematic lookup and bookmarks, and native sharing of Markdown reports and CSV measurement logs.
+- Added BVR boardview import and expanded No Power diagnostics for MacBook logic boards, including USB-C and MagSafe setups.
+- Fixed Apple Pencil ink alignment when flipping, mirroring, or turning both board sides. Previously saved ink stays in board coordinates and follows the same orientation as the board.
+
 ## 0.0.2 (build 1) — 2026-12-03
 
 - Made schematic lookup explicit with **PDF References** and added swipe-to-dismiss for the schematic pane. Improved matching of component and net labels using selectable PDF text and on-device OCR.
