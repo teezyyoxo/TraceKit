@@ -152,6 +152,15 @@ final class DiagnosticWorkspaceTests: XCTestCase {
         map.tap()
         XCTAssertTrue(mapWasSelected != map.isSelected)
         map.tap()
+        let toggles = [app.buttons["Measure"].firstMatch, app.buttons["Mirror"].firstMatch, map]
+        let enabledForScreenshot = toggles.filter { !$0.isSelected }
+        enabledForScreenshot.forEach { $0.tap() }
+        for toggle in toggles { XCTAssertTrue(toggle.isSelected) }
+        let activeTools = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        activeTools.name = "iPad toolbar with Measure, Mirror, and Map active"
+        activeTools.lifetime = .keepAlways
+        add(activeTools)
+        enabledForScreenshot.forEach { $0.tap() }
         let first = app.buttons["Flip board. TOP side shown"].firstMatch
         let second = app.buttons["Flip board. BOTTOM side shown"].firstMatch
         let both = app.buttons["Rotate both sides 180° in place"].firstMatch

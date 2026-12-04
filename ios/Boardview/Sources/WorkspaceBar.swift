@@ -83,11 +83,19 @@ final class WorkspaceBar: UIView {
     private let rotationFill = UIView()
     private let rotationDivider = UIView()
     private let rotationCaption = UILabel()
+    private let flipArrow = UIImageView()
+    private let flipSide = UILabel()
+    private var flipArrowCenter: NSLayoutConstraint?
     private var showsLabels = false
     private var wideConstraints: [NSLayoutConstraint] = []
     private var compactConstraints: [NSLayoutConstraint] = []
     private var barHeight: NSLayoutConstraint!
     private var compact: Bool?
+
+    private static let buttonHeight: CGFloat = 44
+    private static let artworkHeight: CGFloat = 24
+    private static let captionTop: CGFloat = 30
+    private static let artworkCenterOffset = captionTop - 4 - (artworkHeight + buttonHeight) / 2
 
     init(open: @escaping () -> Void, openFolder: @escaping () -> Void,
          openLibrary: @escaping () -> Void, switchPane: @escaping () -> Void,
@@ -221,6 +229,7 @@ final class WorkspaceBar: UIView {
         rotationFill.backgroundColor = backgroundColor
         rotationDivider.backgroundColor = borderColor
         captionedItems.forEach { $0.setShowsCaption(showsLabels) }
+        flipArrowCenter?.constant = showsLabels ? Self.artworkCenterOffset : 0
         updateRotationCaptionColor()
         allButtons.forEach { $0.setNeedsUpdateConfiguration() }
     }
@@ -251,8 +260,11 @@ final class WorkspaceBar: UIView {
         }
         updateRotationCaptionColor()
         guard let flip = buttons[.flip] else { return }
-        flip.configuration?.title = side.rawValue.uppercased()
-        flip.configuration?.image = UIImage(systemName: side.arrow)
+        let sideTitle = side.rawValue.uppercased()
+        if flipSide.text != sideTitle {
+            flipSide.text = sideTitle
+            flipArrow.image = UIImage(systemName: side.arrow).map(Self.trimmedGlyph)
+        }
         flip.accessibilityLabel = side.flipLabel
         flip.accessibilityHint = "Touch and hold for board side options"
         flip.menu = UIMenu(children: [
@@ -302,7 +314,7 @@ final class WorkspaceBar: UIView {
             captioned.topAnchor.constraint(equalTo: split.topAnchor),
             captioned.bottomAnchor.constraint(equalTo: split.bottomAnchor),
             rotationOutline.widthAnchor.constraint(equalTo: split.widthAnchor, constant: -4),
-            rotationOutline.heightAnchor.constraint(equalToConstant: 24),
+            rotationOutline.heightAnchor.constraint(equalToConstant: Self.artworkHeight),
             rotationFill.leadingAnchor.constraint(equalTo: rotationOutline.leadingAnchor, constant: 1),
             rotationFill.trailingAnchor.constraint(equalTo: rotationOutline.trailingAnchor, constant: -1),
             rotationFill.topAnchor.constraint(equalTo: rotationOutline.topAnchor, constant: 1),
@@ -340,6 +352,7 @@ final class WorkspaceBar: UIView {
         switch kind {
         case .standard:
             let imageView = UIImageView(image: image.map(Self.trimmedGlyph))
+            imageView.contentMode = .scaleAspectFit
             let labelView = UILabel()
             let content = CaptionedItem(glyph: imageView, caption: labelView, title: caption ?? label)
             content.translatesAutoresizingMaskIntoConstraints = false
@@ -358,18 +371,9 @@ final class WorkspaceBar: UIView {
             glyph = arrow
             captionLabel = nil
         case .flip:
-            glyph = nil
-            captionLabel = nil
-            configuration.image = image
-            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)
-            configuration.imagePlacement = .bottom
-            configuration.imagePadding = 2
-            configuration.titleAlignment = .center
-            configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-                var attributes = attributes
-                attributes.font = .systemFont(ofSize: 10, weight: .bold)
-                return attributes
-            }
+            configureFlipArtwork(in: button)
+            glyph = flipArrow
+            captionLabel = flipSide
         }
         button.configuration = configuration
         button.configurationUpdateHandler = { [weak self] button in
@@ -387,7 +391,9 @@ final class WorkspaceBar: UIView {
                     top: self.showsLabels ? 2 : 10, leading: 2, bottom: self.showsLabels ? 18 : 10, trailing: 2)
             } else {
                 configuration.background.cornerRadius = 9
-                configuration.background.backgroundInsets = NSDirectionalEdgeInsets(top: 5, leading: 2, bottom: 5, trailing: 2)
+                configuration.background.backgroundInsets = button.isSelected
+                    ? NSDirectionalEdgeInsets(top: 2, leading: 1, bottom: 2, trailing: 1)
+                    : NSDirectionalEdgeInsets(top: 5, leading: 2, bottom: 5, trailing: 2)
             }
             button.configuration = configuration
         }
@@ -395,21 +401,41 @@ final class WorkspaceBar: UIView {
         let width: CGFloat
         if case .flip = kind { width = 52 } else { width = 44 }
         button.widthAnchor.constraint(equalToConstant: width).isActive = true
-        button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        button.heightAnchor.constraint(equalToConstant: Self.buttonHeight).isActive = true
         if let action { button.addAction(UIAction { _ in action() }, for: .touchUpInside) }
         allButtons.append(button)
+    }
+
+    private func configureFlipArtwork(in button: UIButton) {
+        flipArrow.contentMode = .scaleAspectFit
+        flipSide.font = .systemFont(ofSize: 8.5, weight: .bold)
+        let arrowCenter = flipArrow.centerYAnchor.constraint(equalTo: button.centerYAnchor)
+        flipArrowCenter = arrowCenter
+        for view in [flipArrow, flipSide] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            view.isUserInteractionEnabled = false
+            view.accessibilityElementsHidden = true
+            button.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            arrowCenter,
+            flipArrow.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+            flipArrow.widthAnchor.constraint(equalToConstant: 10),
+            flipArrow.heightAnchor.constraint(equalTo: flipArrow.widthAnchor),
+            flipSide.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+            flipSide.heightAnchor.constraint(equalToConstant: 9),
+            flipSide.bottomAnchor.constraint(equalTo: flipArrow.topAnchor)
+        ])
     }
 
     private final class CaptionedItem: UIView {
         private let glyph: UIView
         private let caption: UILabel
-        private let bottomGap: NSLayoutConstraint
         private lazy var centeredGlyph = glyph.centerYAnchor.constraint(equalTo: centerYAnchor)
 
         init(glyph: UIView, caption: UILabel, title: String) {
             self.glyph = glyph
             self.caption = caption
-            bottomGap = glyph.bottomAnchor.constraint(equalTo: caption.topAnchor, constant: -4)
             super.init(frame: .zero)
             accessibilityElementsHidden = true
             glyph.translatesAutoresizingMaskIntoConstraints = false
@@ -420,10 +446,12 @@ final class WorkspaceBar: UIView {
             addSubview(glyph)
             addSubview(caption)
             NSLayoutConstraint.activate([
+                centeredGlyph,
+                glyph.heightAnchor.constraint(lessThanOrEqualToConstant: WorkspaceBar.artworkHeight),
                 glyph.centerXAnchor.constraint(equalTo: centerXAnchor),
                 caption.leadingAnchor.constraint(equalTo: leadingAnchor),
                 caption.trailingAnchor.constraint(equalTo: trailingAnchor),
-                caption.topAnchor.constraint(equalTo: topAnchor, constant: 30)
+                caption.topAnchor.constraint(equalTo: topAnchor, constant: WorkspaceBar.captionTop)
             ])
             setShowsCaption(false)
         }
@@ -432,8 +460,7 @@ final class WorkspaceBar: UIView {
         required init?(coder: NSCoder) { fatalError("Use the glyph initializer") }
 
         func setShowsCaption(_ shown: Bool) {
-            (shown ? centeredGlyph : bottomGap).isActive = false
-            (shown ? bottomGap : centeredGlyph).isActive = true
+            centeredGlyph.constant = shown ? WorkspaceBar.artworkCenterOffset : 0
             caption.isHidden = !shown
         }
     }
