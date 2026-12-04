@@ -50,6 +50,39 @@ struct WorkspaceAppearance {
         }
     }
 
+    enum InfoBarColor: String, CaseIterable {
+        case background, outline, text
+
+        var title: String {
+            switch self {
+            case .background: return "Background Color"
+            case .outline: return "Outline Color"
+            case .text: return "Text Color"
+            }
+        }
+
+        func defaultColor(for theme: InterfaceTheme, traits: UITraitCollection) -> UInt32 {
+            let resolved = theme == .system ? (traits.userInterfaceStyle == .dark ? InterfaceTheme.dark : .light) : theme
+            switch (resolved, self) {
+            case (.light, .background): return 0xfcfaf1ff
+            case (.light, .outline): return 0xc8c6b9ff
+            case (.light, .text): return 0x47535bff
+            case (.workbench, .background): return 0x1b3333ff
+            case (.workbench, .outline): return 0x345051ff
+            case (.workbench, .text): return 0xafc3b8ff
+            case (_, .background): return 0x161b3aff
+            case (_, .outline): return 0x2a3052ff
+            case (_, .text): return 0xaaaaddff
+            }
+        }
+    }
+
+    enum InfoBarTextSize: Int, CaseIterable {
+        case small = 9, standard = 11, medium = 13, large = 15, extraLarge = 17, largest = 19
+
+        var title: String { "\(rawValue) pt" }
+    }
+
     var interfaceTheme: InterfaceTheme
     var boardPalette: BoardPalette
     var colorComponents: Bool
@@ -61,6 +94,9 @@ struct WorkspaceAppearance {
     var overviewCorner: OverviewCorner
     var selectionFlyout: Bool
     var drawWithFinger: Bool
+    var showToolbarLabels: Bool
+    var infoBarColors: [InfoBarColor: UInt32] = [:]
+    var infoBarTextSize: InfoBarTextSize
 
     init(defaults: UserDefaults = .standard) {
         interfaceTheme = defaults.string(forKey: "TraceKit.InterfaceTheme").flatMap(InterfaceTheme.init) ?? .system
@@ -75,6 +111,13 @@ struct WorkspaceAppearance {
         selectionFlyout = defaults.object(forKey: "TraceKit.SelectionFlyout") as? Bool ?? true
         drawWithFinger = defaults.object(forKey: "TraceKit.DrawWithFinger") as? Bool
             ?? (UIDevice.current.userInterfaceIdiom != .pad)
+        showToolbarLabels = defaults.object(forKey: "TraceKit.ShowToolbarLabels") as? Bool
+            ?? (UIDevice.current.userInterfaceIdiom == .pad)
+        let colors = defaults.dictionary(forKey: "TraceKit.InfoBarColors") ?? [:]
+        for role in InfoBarColor.allCases {
+            infoBarColors[role] = colors[role.rawValue] as? UInt32
+        }
+        infoBarTextSize = InfoBarTextSize(rawValue: defaults.integer(forKey: "TraceKit.InfoBarTextSize")) ?? .standard
     }
 
     func save(to defaults: UserDefaults = .standard) {
@@ -89,26 +132,38 @@ struct WorkspaceAppearance {
         defaults.set(overviewCorner.rawValue, forKey: "TraceKit.OverviewCorner")
         defaults.set(selectionFlyout, forKey: "TraceKit.SelectionFlyout")
         defaults.set(drawWithFinger, forKey: "TraceKit.DrawWithFinger")
+        defaults.set(showToolbarLabels, forKey: "TraceKit.ShowToolbarLabels")
+        defaults.set(Dictionary(uniqueKeysWithValues: infoBarColors.map { ($0.key.rawValue, $0.value) }),
+                     forKey: "TraceKit.InfoBarColors")
+        defaults.set(infoBarTextSize.rawValue, forKey: "TraceKit.InfoBarTextSize")
     }
 
     var rendererSettings: [String: Any] {
-        ["interfaceTheme": interfaceTheme.rawValue, "boardPalette": boardPalette.rawValue.lowercased(),
+        let colors = Dictionary(uniqueKeysWithValues: infoBarColors.map {
+            ($0.key.rawValue, String(format: "#%08X", $0.value))
+        })
+        return ["interfaceTheme": interfaceTheme.rawValue, "boardPalette": boardPalette.rawValue.lowercased(),
          "colorComponents": colorComponents, "snapRotation": snapRotation,
          "pinLabels": pinLabels, "inspectorDock": inspectorDock.rawValue,
          "overviewVisible": overviewVisible, "overviewSize": overviewSize.rawValue,
-         "overviewCorner": overviewCorner.rawValue, "selectionFlyout": selectionFlyout]
+         "overviewCorner": overviewCorner.rawValue, "selectionFlyout": selectionFlyout,
+         "infoBarColors": colors, "infoBarTextSize": infoBarTextSize.rawValue]
     }
 }
 
-final class SettingsViewController: UITableViewController {
+final class SettingsViewController: UITableViewController, UIColorPickerViewControllerDelegate {
     private enum Row {
         case toggle(String, WritableKeyPath<WorkspaceAppearance, Bool>)
         case action(String)
+        case infoBarColor(WorkspaceAppearance.InfoBarColor)
+        case resetInfoBar
         case choice(String, value: String, options: [(String, () -> Void)])
 
         var title: String {
             switch self {
             case .toggle(let title, _), .action(let title), .choice(let title, _, _): return title
+            case .infoBarColor(let role): return role.title
+            case .resetInfoBar: return "Reset Info Bar"
             }
         }
     }
@@ -116,6 +171,7 @@ final class SettingsViewController: UITableViewController {
     private var appearance: WorkspaceAppearance
     private let onChange: (WorkspaceAppearance) -> Void
     private let onAbout: () -> Void
+    private var editingInfoBarColor: WorkspaceAppearance.InfoBarColor?
 
     init(appearance: WorkspaceAppearance, onChange: @escaping (WorkspaceAppearance) -> Void,
          onAbout: @escaping () -> Void) {
@@ -141,6 +197,7 @@ final class SettingsViewController: UITableViewController {
             ("Appearance", [
                 choice("Interface Theme", key: \WorkspaceAppearance.interfaceTheme, title: \.title),
                 choice("Board Palette", key: \WorkspaceAppearance.boardPalette, title: \.rawValue),
+                .toggle("Show Toolbar Labels", \.showToolbarLabels),
                 .toggle("Color by Component Type", \.colorComponents),
                 .toggle("Board Overview Map", \.overviewVisible),
                 choice("Map Size", key: \WorkspaceAppearance.overviewSize, title: \.title),
@@ -152,6 +209,10 @@ final class SettingsViewController: UITableViewController {
                 .toggle("Selection Flyout", \.selectionFlyout),
                 choice("Inspector Position", key: \WorkspaceAppearance.inspectorDock, title: \.title),
                 .toggle("Draw with Finger", \.drawWithFinger)
+            ]),
+            ("Info Bar", WorkspaceAppearance.InfoBarColor.allCases.map(Row.infoBarColor) + [
+                choice("Text Size", key: \WorkspaceAppearance.infoBarTextSize, title: \.title),
+                .resetInfoBar
             ]),
             ("General", [.action("Decryption Keys"), .action("About TraceKit")])
         ]
@@ -204,6 +265,16 @@ final class SettingsViewController: UITableViewController {
         case .choice(_, let value, _):
             content.secondaryText = value
             cell.accessoryType = .disclosureIndicator
+        case .infoBarColor(let role):
+            let swatch = UIView(frame: CGRect(x: 0, y: 0, width: 24, height: 24))
+            swatch.backgroundColor = infoBarColor(role)
+            swatch.layer.cornerRadius = 12
+            swatch.layer.borderWidth = 1
+            swatch.layer.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
+            cell.accessoryView = swatch
+            content.secondaryText = appearance.infoBarColors[role] == nil ? "Theme" : "Custom"
+        case .resetInfoBar:
+            content.textProperties.color = view.tintColor
         case .action:
             cell.accessoryType = .disclosureIndicator
         }
@@ -230,8 +301,48 @@ final class SettingsViewController: UITableViewController {
             present(manager, animated: true)
         case .action:
             dismiss(animated: true, completion: onAbout)
+        case .infoBarColor(let role):
+            let picker = UIColorPickerViewController()
+            picker.selectedColor = infoBarColor(role)
+            picker.supportsAlpha = true
+            picker.delegate = self
+            editingInfoBarColor = role
+            present(picker, animated: true)
+        case .resetInfoBar:
+            appearance.infoBarColors.removeAll()
+            appearance.infoBarTextSize = .standard
+            onChange(appearance)
+            tableView.reloadSections(IndexSet(integer: path.section), with: .none)
         case .toggle:
             break
         }
+    }
+
+    private func infoBarColor(_ role: WorkspaceAppearance.InfoBarColor) -> UIColor {
+        let color = appearance.infoBarColors[role] ?? role.defaultColor(for: appearance.interfaceTheme, traits: traitCollection)
+        return UIColor(red: CGFloat((color >> 24) & 255) / 255,
+                       green: CGFloat((color >> 16) & 255) / 255,
+                       blue: CGFloat((color >> 8) & 255) / 255,
+                       alpha: CGFloat(color & 255) / 255)
+    }
+
+    func colorPickerViewController(_ viewController: UIColorPickerViewController, didSelect color: UIColor,
+                                   continuously: Bool) {
+        guard let role = editingInfoBarColor,
+              let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+              let channels = color.cgColor.converted(to: sRGB, intent: .defaultIntent, options: nil)?.components,
+              channels.count == 4 else { return }
+        let rgba = channels.reduce(UInt32(0)) { packed, component in
+            (packed << 8) | UInt32((min(1, max(0, component)) * 255).rounded())
+        }
+        if appearance.infoBarColors[role] != rgba {
+            appearance.infoBarColors[role] = rgba
+            onChange(appearance)
+        }
+        if !continuously { tableView.reloadData() }
+    }
+
+    func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
+        tableView.reloadData()
     }
 }

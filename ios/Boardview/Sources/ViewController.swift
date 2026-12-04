@@ -295,7 +295,7 @@ final class ViewController: UIViewController {
         overrideUserInterfaceStyle = theme.style
         view.window?.overrideUserInterfaceStyle = theme.style
         view.window?.tintColor = theme.tint
-        workspaceBar.applyTheme(theme)
+        workspaceBar.applyAppearance(theme: theme, showsLabels: appearance.showToolbarLabels)
         setNeedsStatusBarAppearanceUpdate()
     }
 

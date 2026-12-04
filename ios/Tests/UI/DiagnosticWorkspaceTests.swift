@@ -118,14 +118,28 @@ final class DiagnosticWorkspaceTests: XCTestCase {
         XCTAssertEqual(app.buttons.matching(identifier: "Open Board").count, 1)
         XCTAssertFalse(app.buttons["Folder"].exists)
         XCTAssertFalse(app.buttons["Recent"].exists)
+        let emptyToolbar = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        emptyToolbar.name = "iPad toolbar with disabled Rotate"
+        emptyToolbar.lifetime = .keepAlways
+        add(emptyToolbar)
         try openPractice(in: app)
         if app.buttons["Close Schematic"].firstMatch.exists { tap("Show Board", in: app) }
 
         let title = app.staticTexts["LED Practice Board"].firstMatch
         XCTAssertTrue(title.exists)
-        XCTAssertEqual(title.frame.midX, app.frame.midX, accuracy: 1)
         let schematic = app.buttons["Schematic"].firstMatch
+        let history = app.buttons["Reference History"].firstMatch
+        let titleCenter = (history.frame.maxX + schematic.frame.minX) / 2
+        XCTAssertEqual(title.frame.midX, titleCenter, accuracy: 1)
         let diagram = app.buttons["Traces"].firstMatch
+        let rotateLeft = app.buttons["Rotate Left"].firstMatch
+        let rotateRight = app.buttons["Rotate Right"].firstMatch
+        XCTAssertTrue(rotateLeft.isHittable)
+        XCTAssertTrue(rotateRight.isHittable)
+        XCTAssertEqual(rotateLeft.frame.maxX, rotateRight.frame.minX, accuracy: 1)
+        XCTAssertEqual(rotateLeft.frame.midY, rotateRight.frame.midY, accuracy: 1)
+        rotateLeft.tap()
+        rotateRight.tap()
         let map = app.buttons["Board Overview Map"].firstMatch
         let settings = app.buttons["Settings"].firstMatch
         let help = app.buttons["Help"].firstMatch
@@ -147,19 +161,62 @@ final class DiagnosticWorkspaceTests: XCTestCase {
         }
         let shown = first.exists ? first : second
         let flipped = first.exists ? second : first
+        let originalFrame = shown.frame
+        let topScreenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        topScreenshot.name = "iPad toolbar before flip"
+        topScreenshot.lifetime = .keepAlways
+        add(topScreenshot)
         shown.tap()
         XCTAssertTrue(flipped.waitForExistence(timeout: 8))
+        XCTAssertEqual(flipped.frame, originalFrame)
+        let bottomScreenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        bottomScreenshot.name = "iPad toolbar after flip"
+        bottomScreenshot.lifetime = .keepAlways
+        add(bottomScreenshot)
         flipped.press(forDuration: 1)
         tap("Show Both Sides", in: app)
         XCTAssertTrue(app.staticTexts["Both Sides"].firstMatch.waitForExistence(timeout: 8))
         tap("Schematic", in: app)
         XCTAssertTrue(app.buttons["Close Schematic"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertEqual(title.frame.midX, app.frame.midX, accuracy: 1)
+        XCTAssertEqual(title.frame.midX, titleCenter, accuracy: 1)
         XCTAssertTrue(app.buttons["Show Board"].firstMatch.isSelected)
         tap("Show Board", in: app)
         both.press(forDuration: 1)
         tap("Return to Single Side", in: app)
         XCTAssertTrue(flipped.waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testToolbarAndInfoBarSettingsPersist() throws {
+        let app = XCUIApplication()
+        app.launch()
+        try openPractice(in: app)
+        if app.buttons["Close Schematic"].firstMatch.exists { tap("Show Board", in: app) }
+        tap("Settings", in: app)
+        let labels = app.switches["Show Toolbar Labels"]
+        XCTAssertTrue(labels.waitForExistence(timeout: 8))
+        let originalLabels = labels.value as? String
+        labels.tap()
+        XCTAssertNotEqual(labels.value as? String, originalLabels)
+        let settings = app.tables.firstMatch
+        let size = settings.cells.containing(.staticText, identifier: "Text Size").firstMatch
+        for _ in 0..<4 where !size.isHittable { settings.swipeUp() }
+        size.tap()
+        tap("19 pt", in: app)
+        XCTAssertTrue(size.staticTexts["19 pt"].exists)
+        tap("Done", in: app)
+        app.terminate()
+        app.launch()
+        tap("Settings", in: app)
+        XCTAssertTrue(labels.waitForExistence(timeout: 8))
+        XCTAssertNotEqual(labels.value as? String, originalLabels)
+        labels.tap()
+        for _ in 0..<4 where !size.isHittable { settings.swipeUp() }
+        XCTAssertTrue(size.staticTexts["19 pt"].exists)
+        let reset = settings.staticTexts["Reset Info Bar"]
+        if !reset.isHittable { settings.swipeUp() }
+        reset.tap()
+        XCTAssertTrue(size.staticTexts["11 pt"].exists)
     }
 
     @MainActor

@@ -4154,6 +4154,12 @@
     overviewCorner = settings.overviewCorner || "topRight";
     showSelectionFlyout = settings.selectionFlyout !== false;
     colorComponents = settings.colorComponents === true;
+    var infoBarColors = settings.infoBarColors || {};
+    ["background", "outline", "text"].forEach(function (role) {
+      elStatus.style.setProperty("--info-bar-" + role, infoBarColors[role] || "");
+    });
+    elStatus.style.setProperty("--info-bar-text-size",
+      Number.isFinite(settings.infoBarTextSize) ? settings.infoBarTextSize + "px" : "");
     applyInterfaceTheme();
     applyBoardPalette(settings.boardPalette || "classic");
     if (board && sel && sel.pin < 0) elPanelMeta.textContent = describeComponent(board.comps[sel.ci]);

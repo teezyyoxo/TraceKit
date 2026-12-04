@@ -8,6 +8,7 @@ Open [TraceKit.xcworkspace](../TraceKit.xcworkspace) from the repository root. T
 - Use **Open** for a one-off board view. Use **Library → Add** to import a board file, ASC folder, or schematic PDF, to create a named board group, or to save an open board. Tap a board to open it or its **…** button to manage the group.
 - Boardviews start on **TOP**, and tall BRD layouts open horizontally. **Flip** shows the other side or turns both halves 180° when **Both Sides** is enabled. Use **Map** to see and navigate the board overview.
 - Open **Settings** to change the inspector position, enable pin labels, or set rotation snap. Under **Appearance**, choose the interface theme, board palette, and map size and corner.
+- Use **Show Toolbar Labels** in Appearance to show or hide the captions. Under **Info Bar**, customize the bottom-left bar’s background, outline, and text, or reset it to the theme defaults.
 - Use **Schematic** to open the paired PDF. On iPad, drag the divider to resize the split. On iPhone, use **Show Board** to switch back to the board.
 - Tap the magnifier in the schematic to find selectable PDF text and move between matches.
 - Select a board component or pin and tap **PDF References** to follow it into the schematic. Tap a matching PDF label to return to the board. Use **Reference History** to revisit either end of a match. Cross-probing uses selectable text, on-device OCR, and saved aliases.

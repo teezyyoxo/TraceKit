@@ -2,6 +2,27 @@ import XCTest
 @testable import TraceKit
 
 final class RepairWorkspaceTests: XCTestCase {
+    func testInfoBarAndToolbarAppearanceRoundTrip() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var appearance = WorkspaceAppearance(defaults: defaults)
+        XCTAssertEqual(appearance.infoBarTextSize, .standard)
+        XCTAssertTrue(appearance.infoBarColors.isEmpty)
+        appearance.showToolbarLabels.toggle()
+        appearance.infoBarTextSize = .extraLarge
+        appearance.infoBarColors = [.background: 0x10203080, .outline: 0xff1122ff, .text: 0xfefdfcff]
+        appearance.save(to: defaults)
+
+        let loaded = WorkspaceAppearance(defaults: defaults)
+        XCTAssertEqual(loaded.showToolbarLabels, appearance.showToolbarLabels)
+        XCTAssertEqual(loaded.infoBarTextSize, .extraLarge)
+        XCTAssertEqual(loaded.infoBarColors, appearance.infoBarColors)
+        XCTAssertEqual(loaded.rendererSettings["infoBarTextSize"] as? Int, 17)
+        XCTAssertEqual(loaded.rendererSettings["infoBarColors"] as? [String: String],
+                       ["background": "#10203080", "outline": "#FF1122FF", "text": "#FEFDFCFF"])
+    }
+
     func testPDFSearchFindsLiteralTextAndUsesUTF16Offsets() throws {
         let text = "😀 Rail GND, rail gnd\nAnother line" as NSString
         let matches = SchematicSearch.ranges(in: text, query: "RAIL GND", limit: 10)

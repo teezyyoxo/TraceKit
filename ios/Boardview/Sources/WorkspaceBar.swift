@@ -37,6 +37,15 @@ final class WorkspaceBar: UIView {
             case .flip: return nil
             }
         }
+
+        var caption: String {
+            switch self {
+            case .fit: return "Fit"
+            case .map: return "Map"
+            case .diagnostics: return "Diagnose"
+            default: return label
+            }
+        }
     }
 
     private enum Side: String {
@@ -44,11 +53,11 @@ final class WorkspaceBar: UIView {
 
         var title: String { self == .both ? "Both Sides" : rawValue.capitalized }
 
-        var direction: String {
+        var arrow: String {
             switch self {
-            case .top: return "TOP ↑"
-            case .bottom: return "BOTTOM ↓"
-            case .both: return "BOTH ↻"
+            case .top: return "arrow.up"
+            case .bottom: return "arrow.down"
+            case .both: return "arrow.clockwise"
             }
         }
 
@@ -69,6 +78,12 @@ final class WorkspaceBar: UIView {
     private var foreground: UIColor = .label
     private var accent: UIColor = .systemBlue
     private var allButtons: [UIButton] = []
+    private var captionedItems: [CaptionedItem] = []
+    private let rotationOutline = UIView()
+    private let rotationFill = UIView()
+    private let rotationDivider = UIView()
+    private let rotationCaption = UILabel()
+    private var showsLabels = false
     private var wideConstraints: [NSLayoutConstraint] = []
     private var compactConstraints: [NSLayoutConstraint] = []
     private var barHeight: NSLayoutConstraint!
@@ -84,14 +99,14 @@ final class WorkspaceBar: UIView {
         let openButton = UIButton(type: .system)
         let help = UIButton(type: .system)
         let settings = UIButton(type: .system)
-        configure(openButton, image: Glyph.openFolder.image, label: "Open Board", action: open)
+        configure(openButton, image: Glyph.openFolder.image, label: "Open Board", caption: "Open", action: open)
         openButton.accessibilityHint = "Touch and hold to open a board folder"
         openButton.menu = UIMenu(children: [
             UIAction(title: "Open Board Folder", image: Glyph.openFolder.image) { _ in openFolder() }
         ])
         configure(library, image: UIImage(systemName: "books.vertical"), label: "Library", action: openLibrary)
-        configure(history, image: UIImage(systemName: "clock.arrow.circlepath"), label: "Reference History")
-        configure(schematic, image: UIImage(systemName: "doc.richtext"), label: "Schematic", action: switchPane)
+        configure(history, image: UIImage(systemName: "clock.arrow.circlepath"), label: "Reference History", caption: "History")
+        configure(schematic, image: UIImage(systemName: "doc.richtext"), label: "Schematic", caption: "PDF", action: switchPane)
         configure(settings, image: UIImage(systemName: "gearshape"), label: "Settings", action: openSettings)
         configure(help, image: UIImage(systemName: "questionmark.circle"), label: "Help", action: openHelp)
         history.showsMenuAsPrimaryAction = true
@@ -111,10 +126,15 @@ final class WorkspaceBar: UIView {
         let left = UIStackView(arrangedSubviews: [openButton, library, history])
         let utilities = UIStackView(arrangedSubviews: [settings, help])
         let tools = UIStackView()
-        for action in BoardAction.allCases where action != .bothSides {
+        for action in BoardAction.allCases where action != .bothSides && action != .rotateRight {
+            if action == .rotateLeft {
+                tools.addArrangedSubview(rotationControl())
+                continue
+            }
             let button = UIButton(type: .system)
             configure(button, image: action.image, label: action.label,
-                      width: action == .flip ? 56 : 44, action: { perform(action) })
+                      caption: action.caption, kind: action == .flip ? .flip : .standard,
+                      action: { perform(action) })
             buttons[action] = button
             tools.addArrangedSubview(button)
         }
@@ -129,7 +149,9 @@ final class WorkspaceBar: UIView {
         tools.translatesAutoresizingMaskIntoConstraints = false
         toolScroll.addSubview(tools)
 
-        let titleWidth = title.widthAnchor.constraint(equalToConstant: 92)
+        let titleSpace = UILayoutGuide()
+        addLayoutGuide(titleSpace)
+        let titleWidth = title.widthAnchor.constraint(equalToConstant: 168)
         titleWidth.priority = .defaultHigh
         let preferredControlsWidth = controls.widthAnchor.constraint(equalTo: tools.widthAnchor, constant: 44)
         preferredControlsWidth.priority = .defaultLow
@@ -140,10 +162,13 @@ final class WorkspaceBar: UIView {
             left.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             utilities.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             utilities.topAnchor.constraint(equalTo: left.topAnchor),
-            title.centerXAnchor.constraint(equalTo: centerXAnchor),
+            titleSpace.leadingAnchor.constraint(equalTo: left.trailingAnchor),
+            titleSpace.topAnchor.constraint(equalTo: left.topAnchor),
+            titleSpace.bottomAnchor.constraint(equalTo: left.bottomAnchor),
+            title.centerXAnchor.constraint(equalTo: titleSpace.centerXAnchor),
             title.centerYAnchor.constraint(equalTo: left.centerYAnchor),
-            title.leadingAnchor.constraint(greaterThanOrEqualTo: left.trailingAnchor, constant: 4),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: utilities.leadingAnchor, constant: -4),
+            title.leadingAnchor.constraint(greaterThanOrEqualTo: titleSpace.leadingAnchor, constant: 4),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: titleSpace.trailingAnchor, constant: -4),
             titleWidth,
             tools.leadingAnchor.constraint(equalTo: toolScroll.contentLayoutGuide.leadingAnchor),
             tools.trailingAnchor.constraint(equalTo: toolScroll.contentLayoutGuide.trailingAnchor),
@@ -154,17 +179,18 @@ final class WorkspaceBar: UIView {
         wideConstraints = [
             controls.topAnchor.constraint(equalTo: left.topAnchor),
             controls.trailingAnchor.constraint(equalTo: utilities.leadingAnchor),
-            controls.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor),
+            titleSpace.trailingAnchor.constraint(equalTo: controls.leadingAnchor),
             preferredControlsWidth
         ]
         compactConstraints = [
             controls.topAnchor.constraint(equalTo: left.bottomAnchor),
             controls.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             controls.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 4),
+            titleSpace.trailingAnchor.constraint(equalTo: utilities.leadingAnchor),
             preferredControlsWidth
         ]
         setAvailableWidth(0)
-        applyTheme(.system)
+        applyAppearance(theme: .system, showsLabels: false)
         updateBoardControls(nil)
     }
 
@@ -172,7 +198,7 @@ final class WorkspaceBar: UIView {
     required init?(coder: NSCoder) { fatalError("Use the workspace action initializer") }
 
     func setAvailableWidth(_ width: CGFloat) {
-        let compact = width < 1_360
+        let compact = width < 900
         guard self.compact != compact else { return }
         if self.compact != nil {
             NSLayoutConstraint.deactivate(compact ? wideConstraints : compactConstraints)
@@ -182,13 +208,20 @@ final class WorkspaceBar: UIView {
         NSLayoutConstraint.activate(compact ? compactConstraints : wideConstraints)
     }
 
-    func applyTheme(_ theme: WorkspaceAppearance.InterfaceTheme) {
+    func applyAppearance(theme: WorkspaceAppearance.InterfaceTheme, showsLabels: Bool) {
         self.theme = theme
+        self.showsLabels = showsLabels
         backgroundColor = color(dark: 0x121630, light: 0xfffdf5, workbench: 0x142728)
         foreground = color(dark: 0xc8cdf0, light: 0x202a2e, workbench: 0xe4f1e9)
         accent = color(dark: 0x22ddee, light: 0x006f71, workbench: 0x71edcd)
         boardName.textColor = foreground
         boardSide.textColor = color(dark: 0xaaaadd, light: 0x47535b, workbench: 0xafc3b8)
+        let borderColor = foreground.withAlphaComponent(0.35)
+        rotationOutline.backgroundColor = borderColor
+        rotationFill.backgroundColor = backgroundColor
+        rotationDivider.backgroundColor = borderColor
+        captionedItems.forEach { $0.setShowsCaption(showsLabels) }
+        updateRotationCaptionColor()
         allButtons.forEach { $0.setNeedsUpdateConfiguration() }
     }
 
@@ -216,8 +249,10 @@ final class WorkspaceBar: UIView {
             button.isEnabled = state != nil
             button.isSelected = state?[action.rawValue] as? Bool == true
         }
+        updateRotationCaptionColor()
         guard let flip = buttons[.flip] else { return }
-        flip.configuration?.title = state == nil ? "TOP ↑" : side.direction
+        flip.configuration?.title = side.rawValue.uppercased()
+        flip.configuration?.image = UIImage(systemName: side.arrow)
         flip.accessibilityLabel = side.flipLabel
         flip.accessibilityHint = "Touch and hold for board side options"
         flip.menu = UIMenu(children: [
@@ -226,32 +261,211 @@ final class WorkspaceBar: UIView {
         ])
     }
 
-    private func configure(_ button: UIButton, image: UIImage?, label: String, width: CGFloat = 44,
-                           action: (() -> Void)? = nil) {
+    private enum ButtonKind {
+        case standard
+        case rotation(UIImageView)
+        case flip
+    }
+
+    private func rotationControl() -> UIView {
+        rotationOutline.layer.cornerRadius = 6
+        rotationOutline.clipsToBounds = true
+        rotationFill.layer.cornerRadius = 5
+        let split = UIView()
+        let captioned = CaptionedItem(glyph: rotationOutline, caption: rotationCaption, title: "Rotate")
+        captionedItems.append(captioned)
+        captioned.isUserInteractionEnabled = false
+        split.addSubview(captioned)
+        rotationOutline.addSubview(rotationFill)
+        rotationOutline.addSubview(rotationDivider)
+        let segments = [BoardAction.rotateLeft, .rotateRight].map { action in
+            let button = UIButton(type: .system)
+            let arrow = UIImageView(image: action.image.map(Self.trimmedGlyph))
+            arrow.contentMode = .scaleAspectFit
+            arrow.isUserInteractionEnabled = false
+            configure(button, image: nil, label: action.label, kind: .rotation(arrow),
+                      action: { [perform] in perform(action) })
+            buttons[action] = button
+            return (button, arrow)
+        }
+        let halves = UIStackView(arrangedSubviews: segments.map { $0.0 })
+        halves.semanticContentAttribute = .forceLeftToRight
+        split.addSubview(halves)
+        [halves, captioned, rotationFill, rotationDivider].forEach { $0.translatesAutoresizingMaskIntoConstraints = false }
+        NSLayoutConstraint.activate([
+            halves.leadingAnchor.constraint(equalTo: split.leadingAnchor),
+            halves.trailingAnchor.constraint(equalTo: split.trailingAnchor),
+            halves.topAnchor.constraint(equalTo: split.topAnchor),
+            halves.bottomAnchor.constraint(equalTo: split.bottomAnchor),
+            captioned.leadingAnchor.constraint(equalTo: split.leadingAnchor),
+            captioned.trailingAnchor.constraint(equalTo: split.trailingAnchor),
+            captioned.topAnchor.constraint(equalTo: split.topAnchor),
+            captioned.bottomAnchor.constraint(equalTo: split.bottomAnchor),
+            rotationOutline.widthAnchor.constraint(equalTo: split.widthAnchor, constant: -4),
+            rotationOutline.heightAnchor.constraint(equalToConstant: 24),
+            rotationFill.leadingAnchor.constraint(equalTo: rotationOutline.leadingAnchor, constant: 1),
+            rotationFill.trailingAnchor.constraint(equalTo: rotationOutline.trailingAnchor, constant: -1),
+            rotationFill.topAnchor.constraint(equalTo: rotationOutline.topAnchor, constant: 1),
+            rotationFill.bottomAnchor.constraint(equalTo: rotationOutline.bottomAnchor, constant: -1),
+            rotationDivider.centerXAnchor.constraint(equalTo: rotationOutline.centerXAnchor),
+            rotationDivider.topAnchor.constraint(equalTo: rotationFill.topAnchor),
+            rotationDivider.bottomAnchor.constraint(equalTo: rotationFill.bottomAnchor),
+            rotationDivider.widthAnchor.constraint(equalToConstant: 1)
+        ])
+        for (button, arrow) in segments {
+            arrow.translatesAutoresizingMaskIntoConstraints = false
+            button.addSubview(arrow)
+            NSLayoutConstraint.activate([
+                arrow.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+                arrow.centerYAnchor.constraint(equalTo: rotationOutline.centerYAnchor),
+                arrow.widthAnchor.constraint(equalToConstant: 14),
+                arrow.heightAnchor.constraint(equalToConstant: 14)
+            ])
+        }
+        return split
+    }
+
+    private func updateRotationCaptionColor() {
+        let enabled = buttons[.rotateLeft]?.isEnabled == true
+        rotationCaption.textColor = foreground.withAlphaComponent(enabled ? 1 : 0.33)
+        rotationOutline.alpha = enabled ? 1 : 0.46
+    }
+
+    private func configure(_ button: UIButton, image: UIImage?, label: String, caption: String? = nil,
+                           kind: ButtonKind = .standard, action: (() -> Void)? = nil) {
         var configuration = UIButton.Configuration.plain()
-        configuration.image = image
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
         configuration.contentInsets = .zero
-        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-            var attributes = attributes
-            attributes.font = .systemFont(ofSize: 10, weight: .bold)
-            return attributes
+        let glyph: UIImageView?
+        let captionLabel: UILabel?
+        switch kind {
+        case .standard:
+            let imageView = UIImageView(image: image.map(Self.trimmedGlyph))
+            let labelView = UILabel()
+            let content = CaptionedItem(glyph: imageView, caption: labelView, title: caption ?? label)
+            content.translatesAutoresizingMaskIntoConstraints = false
+            content.isUserInteractionEnabled = false
+            button.addSubview(content)
+            NSLayoutConstraint.activate([
+                content.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+                content.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+                content.topAnchor.constraint(equalTo: button.topAnchor),
+                content.bottomAnchor.constraint(equalTo: button.bottomAnchor)
+            ])
+            captionedItems.append(content)
+            glyph = imageView
+            captionLabel = labelView
+        case .rotation(let arrow):
+            glyph = arrow
+            captionLabel = nil
+        case .flip:
+            glyph = nil
+            captionLabel = nil
+            configuration.image = image
+            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+            configuration.imagePlacement = .bottom
+            configuration.imagePadding = 2
+            configuration.titleAlignment = .center
+            configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var attributes = attributes
+                attributes.font = .systemFont(ofSize: 10, weight: .bold)
+                return attributes
+            }
         }
         button.configuration = configuration
         button.configurationUpdateHandler = { [weak self] button in
             guard let self, var configuration = button.configuration else { return }
-            configuration.baseForegroundColor = button.isSelected ? self.accent : self.foreground
+            let ink = button.isSelected ? self.accent : self.foreground
+            let contentColor = ink.withAlphaComponent(button.isEnabled ? 1 : 0.33)
+            glyph?.tintColor = contentColor
+            captionLabel?.textColor = contentColor
+            configuration.baseForegroundColor = ink
             configuration.background.backgroundColor = button.isSelected || button.isHighlighted
                 ? self.accent.withAlphaComponent(0.14) : .clear
-            configuration.background.cornerRadius = 9
-            configuration.background.backgroundInsets = NSDirectionalEdgeInsets(top: 5, leading: 2, bottom: 5, trailing: 2)
+            if case .rotation = kind {
+                configuration.background.cornerRadius = 5
+                configuration.background.backgroundInsets = NSDirectionalEdgeInsets(
+                    top: self.showsLabels ? 2 : 10, leading: 2, bottom: self.showsLabels ? 18 : 10, trailing: 2)
+            } else {
+                configuration.background.cornerRadius = 9
+                configuration.background.backgroundInsets = NSDirectionalEdgeInsets(top: 5, leading: 2, bottom: 5, trailing: 2)
+            }
             button.configuration = configuration
         }
         button.accessibilityLabel = label
+        let width: CGFloat
+        if case .flip = kind { width = 52 } else { width = 44 }
         button.widthAnchor.constraint(equalToConstant: width).isActive = true
         button.heightAnchor.constraint(equalToConstant: 44).isActive = true
         if let action { button.addAction(UIAction { _ in action() }, for: .touchUpInside) }
         allButtons.append(button)
+    }
+
+    private final class CaptionedItem: UIView {
+        private let glyph: UIView
+        private let caption: UILabel
+        private let bottomGap: NSLayoutConstraint
+        private lazy var centeredGlyph = glyph.centerYAnchor.constraint(equalTo: centerYAnchor)
+
+        init(glyph: UIView, caption: UILabel, title: String) {
+            self.glyph = glyph
+            self.caption = caption
+            bottomGap = glyph.bottomAnchor.constraint(equalTo: caption.topAnchor, constant: -4)
+            super.init(frame: .zero)
+            accessibilityElementsHidden = true
+            glyph.translatesAutoresizingMaskIntoConstraints = false
+            caption.translatesAutoresizingMaskIntoConstraints = false
+            caption.text = title
+            caption.textAlignment = .center
+            caption.font = .systemFont(ofSize: 8.5, weight: .medium)
+            addSubview(glyph)
+            addSubview(caption)
+            NSLayoutConstraint.activate([
+                glyph.centerXAnchor.constraint(equalTo: centerXAnchor),
+                caption.leadingAnchor.constraint(equalTo: leadingAnchor),
+                caption.trailingAnchor.constraint(equalTo: trailingAnchor),
+                caption.topAnchor.constraint(equalTo: topAnchor, constant: 30)
+            ])
+            setShowsCaption(false)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("Use the glyph initializer") }
+
+        func setShowsCaption(_ shown: Bool) {
+            (shown ? centeredGlyph : bottomGap).isActive = false
+            (shown ? bottomGap : centeredGlyph).isActive = true
+            caption.isHidden = !shown
+        }
+    }
+
+    private static func trimmedGlyph(_ image: UIImage) -> UIImage {
+        let sized = image.isSymbolImage
+            ? image.withConfiguration(UIImage.SymbolConfiguration(pointSize: 17.5, weight: .medium))
+            : image
+        let bounds = CGSize(width: ceil(sized.size.width) + 4, height: ceil(sized.size.height) + 4)
+        let rendered = UIGraphicsImageRenderer(size: bounds).image { _ in
+            sized.withTintColor(.black, renderingMode: .alwaysOriginal).draw(at: CGPoint(x: 2, y: 2))
+        }
+        guard let bitmap = rendered.cgImage,
+              let pixels = CGContext(data: nil, width: bitmap.width, height: bitmap.height, bitsPerComponent: 8,
+                                     bytesPerRow: bitmap.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+              let data = pixels.data?.assumingMemoryBound(to: UInt8.self) else { return image }
+        pixels.draw(bitmap, in: CGRect(x: 0, y: 0, width: bitmap.width, height: bitmap.height))
+        // Measure the painted pixels so symbol padding cannot change the gap above a caption.
+        var minX = bitmap.width, minY = bitmap.height, maxX = -1, maxY = -1
+        for y in 0..<bitmap.height {
+            for x in 0..<bitmap.width where data[y * pixels.bytesPerRow + x * 4 + 3] > 8 {
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+            }
+        }
+        guard maxX >= minX, maxY >= minY,
+              let cropped = bitmap.cropping(to: CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1))
+        else { return image }
+        return UIImage(cgImage: cropped, scale: rendered.scale, orientation: .up).withRenderingMode(.alwaysTemplate)
     }
 
     private func color(dark: UInt32, light: UInt32, workbench: UInt32) -> UIColor {
@@ -274,7 +488,8 @@ final class WorkspaceBar: UIView {
         case openFolder, traces, fit, mirror
 
         var image: UIImage {
-            UIGraphicsImageRenderer(size: CGSize(width: 22, height: 22)).image { _ in
+            UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { context in
+                context.cgContext.scaleBy(x: 20.0 / 22, y: 20.0 / 22)
                 UIColor.black.setStroke()
                 let path = UIBezierPath()
                 path.lineWidth = 1.55

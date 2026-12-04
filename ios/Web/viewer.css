@@ -1375,9 +1375,9 @@ button.bv-netrow.more {
   left: calc(var(--board-left, 0px) + 8px);
   bottom: calc(6px + max(var(--board-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   z-index: 18;
-  font-size: 11px;
+  font-size: var(--info-bar-text-size, 11px);
   font-family: var(--mono);
-  color: var(--fg-dim);
+  color: var(--info-bar-text, var(--fg-dim));
   text-shadow: 0 1px 2px var(--status-shadow);
   pointer-events: none;
   max-width: min(90vw, calc(100vw - var(--board-left, 0px) - var(--board-right, 0px) - 16px));
@@ -1389,9 +1389,9 @@ button.bv-netrow.more {
 /* Keep the status legible against an independently chosen board palette. */
 :root[data-ui-theme] #bv-status:not(:empty) {
   padding: 3px 7px;
-  border: 1px solid var(--bar-border);
+  border: 1px solid var(--info-bar-outline, var(--bar-border));
   border-radius: 5px;
-  background: var(--surface);
+  background: var(--info-bar-background, var(--surface));
   text-shadow: none;
 }
 

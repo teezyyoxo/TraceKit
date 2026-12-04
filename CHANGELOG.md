@@ -2,8 +2,10 @@
 
 ## 0.0.4 (build 2) — 2026-12-04
 
-- Replaced the gray header and text buttons with one toolbar. It centers the board number and current side, consolidates file and folder opening, and places the schematic preview first among the board controls.
-- Added icons for the board tools and an active-state highlight for the overview map. The flip control shows the current side and opens Both Sides on touch and hold.
+- Replaced the gray header and text buttons with one toolbar. The board number and current side sit in the space between the control groups, and the schematic preview leads the board controls.
+- Added smaller toolbar icons and optional labels, enabled by default on iPad. The flip control places a centered arrow under the current side and opens Both Sides on touch and hold.
+- Combined left and right rotation into a split **Rotate** control and aligned the spacing between toolbar icons and their captions.
+- Added controls for the info bar background, outline, text color, and text size.
 
 ## 0.0.4 (build 1) — 2026-12-04
 
