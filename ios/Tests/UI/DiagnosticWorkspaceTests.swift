@@ -134,10 +134,12 @@ final class DiagnosticWorkspaceTests: XCTestCase {
         let diagram = app.buttons["Traces"].firstMatch
         let rotateLeft = app.buttons["Rotate Left"].firstMatch
         let rotateRight = app.buttons["Rotate Right"].firstMatch
+        let measure = app.buttons["Measure"].firstMatch
         XCTAssertTrue(rotateLeft.isHittable)
         XCTAssertTrue(rotateRight.isHittable)
         XCTAssertEqual(rotateLeft.frame.maxX, rotateRight.frame.minX, accuracy: 1)
         XCTAssertEqual(rotateLeft.frame.midY, rotateRight.frame.midY, accuracy: 1)
+        XCTAssertEqual(measure.frame.minX - rotateRight.frame.maxX, 6, accuracy: 1)
         rotateLeft.tap()
         rotateRight.tap()
         let map = app.buttons["Board Overview Map"].firstMatch
@@ -152,7 +154,7 @@ final class DiagnosticWorkspaceTests: XCTestCase {
         map.tap()
         XCTAssertTrue(mapWasSelected != map.isSelected)
         map.tap()
-        let toggles = [app.buttons["Measure"].firstMatch, app.buttons["Mirror"].firstMatch, map]
+        let toggles = [measure, app.buttons["Mirror"].firstMatch, map]
         let enabledForScreenshot = toggles.filter { !$0.isSelected }
         enabledForScreenshot.forEach { $0.tap() }
         for toggle in toggles { XCTAssertTrue(toggle.isSelected) }

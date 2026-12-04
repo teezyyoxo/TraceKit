@@ -83,9 +83,6 @@ final class WorkspaceBar: UIView {
     private let rotationFill = UIView()
     private let rotationDivider = UIView()
     private let rotationCaption = UILabel()
-    private let flipArrow = UIImageView()
-    private let flipSide = UILabel()
-    private var flipArrowCenter: NSLayoutConstraint?
     private var showsLabels = false
     private var wideConstraints: [NSLayoutConstraint] = []
     private var compactConstraints: [NSLayoutConstraint] = []
@@ -136,7 +133,9 @@ final class WorkspaceBar: UIView {
         let tools = UIStackView()
         for action in BoardAction.allCases where action != .bothSides && action != .rotateRight {
             if action == .rotateLeft {
-                tools.addArrangedSubview(rotationControl())
+                let rotate = rotationControl()
+                tools.addArrangedSubview(rotate)
+                tools.setCustomSpacing(6, after: rotate)
                 continue
             }
             let button = UIButton(type: .system)
@@ -229,7 +228,6 @@ final class WorkspaceBar: UIView {
         rotationFill.backgroundColor = backgroundColor
         rotationDivider.backgroundColor = borderColor
         captionedItems.forEach { $0.setShowsCaption(showsLabels) }
-        flipArrowCenter?.constant = showsLabels ? Self.artworkCenterOffset : 0
         updateRotationCaptionColor()
         allButtons.forEach { $0.setNeedsUpdateConfiguration() }
     }
@@ -260,11 +258,8 @@ final class WorkspaceBar: UIView {
         }
         updateRotationCaptionColor()
         guard let flip = buttons[.flip] else { return }
-        let sideTitle = side.rawValue.uppercased()
-        if flipSide.text != sideTitle {
-            flipSide.text = sideTitle
-            flipArrow.image = UIImage(systemName: side.arrow).map(Self.trimmedGlyph)
-        }
+        flip.configuration?.title = side.rawValue.uppercased()
+        flip.configuration?.image = UIImage(systemName: side.arrow)
         flip.accessibilityLabel = side.flipLabel
         flip.accessibilityHint = "Touch and hold for board side options"
         flip.menu = UIMenu(children: [
@@ -371,9 +366,18 @@ final class WorkspaceBar: UIView {
             glyph = arrow
             captionLabel = nil
         case .flip:
-            configureFlipArtwork(in: button)
-            glyph = flipArrow
-            captionLabel = flipSide
+            glyph = nil
+            captionLabel = nil
+            configuration.image = image
+            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+            configuration.imagePlacement = .bottom
+            configuration.imagePadding = 2
+            configuration.titleAlignment = .center
+            configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var attributes = attributes
+                attributes.font = .systemFont(ofSize: 10, weight: .bold)
+                return attributes
+            }
         }
         button.configuration = configuration
         button.configurationUpdateHandler = { [weak self] button in
@@ -404,28 +408,6 @@ final class WorkspaceBar: UIView {
         button.heightAnchor.constraint(equalToConstant: Self.buttonHeight).isActive = true
         if let action { button.addAction(UIAction { _ in action() }, for: .touchUpInside) }
         allButtons.append(button)
-    }
-
-    private func configureFlipArtwork(in button: UIButton) {
-        flipArrow.contentMode = .scaleAspectFit
-        flipSide.font = .systemFont(ofSize: 8.5, weight: .bold)
-        let arrowCenter = flipArrow.centerYAnchor.constraint(equalTo: button.centerYAnchor)
-        flipArrowCenter = arrowCenter
-        for view in [flipArrow, flipSide] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            view.isUserInteractionEnabled = false
-            view.accessibilityElementsHidden = true
-            button.addSubview(view)
-        }
-        NSLayoutConstraint.activate([
-            arrowCenter,
-            flipArrow.centerXAnchor.constraint(equalTo: button.centerXAnchor),
-            flipArrow.widthAnchor.constraint(equalToConstant: 10),
-            flipArrow.heightAnchor.constraint(equalTo: flipArrow.widthAnchor),
-            flipSide.centerXAnchor.constraint(equalTo: button.centerXAnchor),
-            flipSide.heightAnchor.constraint(equalToConstant: 9),
-            flipSide.bottomAnchor.constraint(equalTo: flipArrow.topAnchor)
-        ])
     }
 
     private final class CaptionedItem: UIView {

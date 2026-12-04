@@ -4,8 +4,8 @@
 
 - Replaced the gray header and text buttons with one toolbar. The board number and current side sit in the space between the control groups, and the schematic preview leads the board controls.
 - Added smaller toolbar icons and optional labels, enabled by default on iPad. The flip control places a centered arrow under the current side and opens Both Sides on touch and hold.
-- Combined left and right rotation into a split **Rotate** control and aligned the spacing between toolbar icons and their captions.
-- Centered toolbar icons on a shared line and enlarged the highlights for active toggles such as Measure, Mirror, and Map.
+- Combined left and right rotation into a split **Rotate** control, added space between Rotate and Measure, and aligned the toolbar captions.
+- Aligned the Measure ruler with the neighboring icons and enlarged the highlights for active toggles such as Measure, Mirror, and Map.
 - Added controls for the info bar background, outline, text color, and text size.
 
 ## 0.0.4 (build 1) — 2026-12-04
