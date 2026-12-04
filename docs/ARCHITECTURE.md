@@ -24,7 +24,7 @@ The iOS-only workspace bridge supplies interface appearance, board palette, and 
 
 TraceKit calls `board_export.load_traces("both-sides")` to label cross-side edges in synthetic net guides. For these guides, `segments.dashed` marks pairs of consecutive entries with the same endpoints and net. The first entry belongs to the first endpoint’s side, and the second entry belongs to the second endpoint’s side. The inherited no-argument call uses the original payload.
 
-The iOS cross-probe searches selectable PDF text for identifiers and local aliases. When a label is missing, Vision checks scanned pages on-device and keeps the recognized bounds in PDF page coordinates. The inherited `src/schematic_text.py` and `src/signal_match.py` remain reference code. General PDF search is planned in the [roadmap](../ROADMAP.md).
+The iOS cross-probe searches selectable PDF text for identifiers and local aliases. When a label is missing, Vision checks scanned pages on-device and keeps the recognized bounds in PDF page coordinates. The inherited `src/schematic_text.py` and `src/signal_match.py` remain reference code. General PDF text search scans a separate local PDFKit document and passes UTF-16 ranges back to the UI for highlighting. The native workspace resizes the existing board and schematic on iPad and switches full-width views in compact layouts. The library stores camera state in board coordinates and schematic state and reference history by document ID in a per-board workspace file.
 
 ## Guided Diagnostics
 

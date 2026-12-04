@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.4 (build 2) — 2026-12-04
+
+- Replaced the gray header and text buttons with one toolbar. It centers the board number and current side, consolidates file and folder opening, and places the schematic preview first among the board controls.
+- Added icons for the board tools and an active-state highlight for the overview map. The flip control shows the current side and opens Both Sides on touch and hold.
+
+## 0.0.4 (build 1) — 2026-12-04
+
+- Added **Find in Schematic** for PDF text with a match count and previous and next controls.
+- Added **Reference History** to revisit board selections and their exact schematic locations.
+- Added native workspace controls, an adjustable iPad board and schematic split, and full-width Board and Schematic views on iPhone.
+- Library boards restore their pan, zoom, orientation, side, and paired schematic view when reopened.
+
+## 0.0.3 (build 2) — 2026-12-04
+
+- Reopening a board from Recent or Files now reuses its existing Library entry when the file contents match. The board opens with its paired schematic, notes, and markup.
+
 ## 0.0.3 (build 1) — 2026-12-04
 
 - Added **Diagnostics → No Power** on iPhone and iPad. Sessions save locally and include grouped bench checks, Quick Log, measurement corrections, and evidence history.

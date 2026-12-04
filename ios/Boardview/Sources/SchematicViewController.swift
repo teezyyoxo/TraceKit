@@ -23,6 +23,24 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
     private var fallback: BoardIdentifier?
     private let source: URL
     private let pdf = PDFView()
+    private let textSearch = UISearchTextField()
+    private let textSearchPanel = UIStackView()
+    private let textSearchCount = UILabel()
+    private let previousTextMatch = UIButton(type: .system)
+    private let nextTextMatch = UIButton(type: .system)
+    private var textSearchWork: BlockOperation?
+    private var textSearchHits: [SchematicSearch.Hit] = []
+    private var textSearchIndex = 0
+    private static let searchQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "TraceKit.pdf-text-search"
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+    private var pendingViewport: SchematicViewport?
+    private var pendingLocation: SchematicLocation?
+    private var applyingViewport = false
     private let dockHandle = UIButton(type: .system)
     private var dockSwipes: [UISwipeGestureRecognizer] = []
     private var dockDirection: UISwipeGestureRecognizer.Direction = .down
@@ -42,13 +60,17 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
     private var matchIndex = 0
     private var searchID = UUID()
     private var tappedText: String?
+    private var tappedLocation: SchematicLocation?
     private var pageText: [Int: NSString] = [:]
     private var ocrOperation: Operation?
     private var tapOperation: Operation?
     private var searchedReference: BoardIdentifier?
     private var isSearching = false
-    var onShowOnBoard: ((String) -> Void)?
-    var onTapLabel: ((String) -> Bool)?
+    var onShowOnBoard: ((String, SchematicLocation?) -> Void)?
+    var onTapLabel: ((String, SchematicLocation) -> Bool)?
+    var onReferenceShown: ((CrossReference) -> Void)?
+    var onViewportChanged: (() -> Void)?
+    var schematicID: UUID { item.id }
     var onDismissDock: (() -> Void)?
     var aliases: [SchematicAlias] { board?.schematicAliases ?? [] }
 
@@ -108,7 +130,11 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
         locate.isEnabled = false
         previousButton.isEnabled = false
         nextButton.isEnabled = false
-        view.addSubview(pdf)
+        configureTextSearch()
+        let body = UIStackView(arrangedSubviews: [textSearchPanel, pdf])
+        body.axis = .vertical
+        body.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(body)
         view.addSubview(footer)
         let pdfTop: NSLayoutYAxisAnchor
         if onDismissDock != nil {
@@ -130,10 +156,10 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
             pdfTop = view.safeAreaLayoutGuide.topAnchor
         }
         NSLayoutConstraint.activate([
-            pdf.topAnchor.constraint(equalTo: pdfTop),
-            pdf.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            pdf.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            pdf.bottomAnchor.constraint(equalTo: footer.topAnchor),
+            body.topAnchor.constraint(equalTo: pdfTop),
+            body.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            body.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            body.bottomAnchor.constraint(equalTo: footer.topAnchor),
             footer.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
             footer.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
             footer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
@@ -152,6 +178,8 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
 
         NotificationCenter.default.addObserver(self, selector: #selector(updatePageLabel),
                                                name: .PDFViewPageChanged, object: pdf)
+        NotificationCenter.default.addObserver(self, selector: #selector(scheduleViewportSave),
+                                               name: .PDFViewScaleChanged, object: pdf)
         if let document = PDFDocument(url: source), !document.isLocked, document.pageCount > 0 {
             if #available(iOS 16.0, *) { configureMarkup() }
             pdf.document = document
@@ -160,8 +188,247 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
             if reference != nil { loadReferences() }
         } else {
             pageLabel.text = "Schematic unavailable"
-            navigationItem.rightBarButtonItem?.isEnabled = false
+            navigationItem.rightBarButtonItems?.forEach { $0.isEnabled = $0.accessibilityLabel == "Close Library" }
         }
+    }
+
+    private func configureTextSearch() {
+        textSearchPanel.axis = .vertical
+        textSearchPanel.spacing = 2
+        textSearchPanel.isLayoutMarginsRelativeArrangement = true
+        textSearchPanel.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 4, trailing: 10)
+        textSearchPanel.isHidden = true
+        let searchHeight = textSearchPanel.heightAnchor.constraint(equalToConstant: 102)
+        searchHeight.priority = .defaultHigh
+        searchHeight.isActive = true
+        textSearch.placeholder = "Find PDF text"
+        textSearch.accessibilityLabel = "Find PDF text"
+        textSearch.returnKeyType = .search
+        textSearch.autocorrectionType = .no
+        textSearch.autocapitalizationType = .none
+        textSearch.addTarget(self, action: #selector(queryChanged), for: .editingChanged)
+        textSearch.addTarget(self, action: #selector(submitTextSearch), for: .editingDidEndOnExit)
+
+        let close = UIButton(type: .system)
+        close.setImage(UIImage(systemName: "xmark"), for: .normal)
+        close.accessibilityLabel = "Close PDF Search"
+        close.addTarget(self, action: #selector(closeTextSearch), for: .touchUpInside)
+        close.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        let input = UIStackView(arrangedSubviews: [textSearch, close])
+        input.alignment = .fill
+        input.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        textSearchCount.font = .preferredFont(forTextStyle: .footnote)
+        textSearchCount.adjustsFontForContentSizeCategory = true
+        textSearchCount.textAlignment = .center
+        textSearchCount.accessibilityIdentifier = "PDF Search Result Count"
+        for (button, title, symbol, action) in [
+            (previousTextMatch, "Previous PDF Match", "chevron.up", #selector(previousPDFMatch)),
+            (nextTextMatch, "Next PDF Match", "chevron.down", #selector(nextPDFMatch))
+        ] {
+            button.setImage(UIImage(systemName: symbol), for: .normal)
+            button.accessibilityLabel = title
+            button.addTarget(self, action: action, for: .touchUpInside)
+            button.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        }
+        let navigation = UIStackView(arrangedSubviews: [previousTextMatch, textSearchCount, nextTextMatch])
+        navigation.alignment = .center
+        textSearchPanel.addArrangedSubview(input)
+        textSearchPanel.addArrangedSubview(navigation)
+    }
+
+    @objc private func openTextSearch() {
+        guard pdf.document != nil else { return }
+        if textSearchPanel.isHidden {
+            setMarkupEditing(false)
+            searchID = UUID()
+            ocrOperation?.cancel()
+            tapOperation?.cancel()
+            isSearching = false
+            textSearchPanel.isHidden = false
+            runTextSearch()
+        }
+        textSearch.becomeFirstResponder()
+    }
+
+    @objc private func closeTextSearch() {
+        guard !textSearchPanel.isHidden else { return }
+        textSearchWork?.cancel()
+        textSearch.resignFirstResponder()
+        textSearchPanel.isHidden = true
+        tappedText = nil
+        tappedLocation = nil
+        pdf.clearSelection()
+        showHighlights(matches)
+        if reference != nil {
+            if matches.isEmpty { loadReferences() }
+            else { updateMatchControls() }
+        }
+        updateBoardButton()
+    }
+
+    @objc private func queryChanged() { runTextSearch() }
+
+    @objc private func submitTextSearch() {
+        textSearch.resignFirstResponder()
+    }
+
+    private func runTextSearch() {
+        textSearchWork?.cancel()
+        textSearchHits = []
+        textSearchIndex = 0
+        showHighlights([])
+        pdf.clearSelection()
+        tappedText = nil
+        tappedLocation = nil
+        updateBoardButton()
+        previousTextMatch.isEnabled = false
+        nextTextMatch.isEnabled = false
+        let query = (textSearch.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        textSearchCount.text = query.isEmpty ? "Search selectable text" : "Searching…"
+        guard !query.isEmpty else { return }
+
+        let work = BlockOperation()
+        let source = self.source
+        work.addExecutionBlock { [weak self, weak work] in
+            guard let work, !work.isCancelled else { return }
+            let result = SchematicSearch.find(query, in: source, cancelled: { work.isCancelled })
+            DispatchQueue.main.async { [weak self, weak work] in
+                guard let self, let work, self.textSearchWork === work, !work.isCancelled,
+                      !self.textSearchPanel.isHidden else { return }
+                self.textSearchHits = result.hits
+                if result.hasText { self.revealTextMatch() }
+                else { self.textSearchCount.text = "No selectable PDF text" }
+                UIAccessibility.post(notification: .announcement, argument: self.textSearchCount.text)
+            }
+        }
+        textSearchWork = work
+        Self.searchQueue.addOperation(work)
+    }
+
+    private func revealTextMatch() {
+        let count = textSearchHits.count
+        previousTextMatch.isEnabled = textSearchIndex > 0
+        nextTextMatch.isEnabled = textSearchIndex + 1 < count
+        guard textSearchHits.indices.contains(textSearchIndex) else {
+            textSearchCount.text = "No text matches"
+            return
+        }
+        let hit = textSearchHits[textSearchIndex]
+        let total = count == SchematicSearch.limit ? "\(count)+" : "\(count)"
+        textSearchCount.text = "\(textSearchIndex + 1) of \(total) · Page \(hit.page + 1)"
+        guard let page = pdf.document?.page(at: hit.page),
+              let selection = page.selection(for: hit.range) else { return }
+        showHighlights([ReferenceHit(page: page, bounds: selection.bounds(for: page),
+                                     label: selection.string ?? "", selection: selection, distance: 0)])
+        pdf.go(to: selection)
+        tappedText = selection.string
+        tappedLocation = location(on: page, bounds: selection.bounds(for: page))
+        updateBoardButton()
+    }
+
+    @objc private func previousPDFMatch() {
+        guard textSearchIndex > 0 else { return }
+        textSearch.resignFirstResponder()
+        textSearchIndex -= 1
+        revealTextMatch()
+    }
+
+    @objc private func nextPDFMatch() {
+        guard textSearchIndex + 1 < textSearchHits.count else { return }
+        textSearch.resignFirstResponder()
+        textSearchIndex += 1
+        revealTextMatch()
+    }
+
+    private func location(on page: PDFPage, bounds: CGRect?) -> SchematicLocation? {
+        guard let document = pdf.document else { return nil }
+        let index = document.index(for: page)
+        guard index >= 0, index < document.pageCount else { return nil }
+        return SchematicLocation(documentID: item.id, pageIndex: index, bounds: bounds)
+    }
+
+    var viewport: SchematicViewport? {
+        guard isViewLoaded, !applyingViewport, pendingViewport == nil,
+              let page = pdf.currentDestination?.page ?? pdf.currentPage else { return nil }
+        let bounds = pdf.currentDestination.map { CGRect(origin: $0.point, size: .zero) }
+        guard let position = location(on: page, bounds: bounds) else { return nil }
+        let fit = max(pdf.scaleFactorForSizeToFit, 0.001)
+        let zoom = Double(pdf.scaleFactor / fit)
+        guard zoom.isFinite, zoom > 0 else { return nil }
+        return SchematicViewport(location: position, zoom: zoom)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        applyPendingViewport()
+    }
+
+    func restoreViewport(_ state: SchematicViewport?) {
+        guard let state, state.location.documentID == item.id else { return }
+        pendingViewport = state
+        if isViewLoaded { view.setNeedsLayout() }
+    }
+
+    func showLocation(_ location: SchematicLocation) {
+        guard location.documentID == item.id else { return }
+        loadViewIfNeeded()
+        closeTextSearch()
+        searchID = UUID()
+        ocrOperation?.cancel()
+        tapOperation?.cancel()
+        isSearching = false
+        matches = []
+        reference = nil
+        fallback = nil
+        linkedPin = nil
+        updateReferenceControls()
+        showHighlights([])
+        previousButton.isEnabled = false
+        nextButton.isEnabled = false
+        tappedText = nil
+        tappedLocation = nil
+        pdf.clearSelection()
+        updateBoardButton()
+        pendingViewport = nil
+        pendingLocation = location
+        applyPendingViewport()
+    }
+
+    private func applyPendingViewport() {
+        guard pdf.bounds.width > 1, pdf.bounds.height > 1, let document = pdf.document else { return }
+        guard let location = pendingLocation ?? pendingViewport?.location else { return }
+        let saved = pendingViewport
+        pendingLocation = nil
+        pendingViewport = nil
+        guard location.pageIndex >= 0, let page = document.page(at: location.pageIndex) else { return }
+
+        applyingViewport = true
+        if let saved, saved.zoom.isFinite, saved.zoom > 0 {
+            let scale = CGFloat(saved.zoom) * pdf.scaleFactorForSizeToFit
+            pdf.scaleFactor = min(pdf.maxScaleFactor, max(pdf.minScaleFactor, scale))
+        }
+        if let bounds = location.bounds, !bounds.isInfinite, !bounds.isNull {
+            if bounds.isEmpty {
+                pdf.go(to: PDFDestination(page: page, at: bounds.origin))
+            } else {
+                pdf.go(to: bounds, on: page)
+                let selection = page.selection(for: bounds)
+                showHighlights([ReferenceHit(page: page, bounds: bounds, label: selection?.string ?? "",
+                                             selection: selection, distance: 0)])
+                tappedText = selection?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+                tappedLocation = location
+                updateBoardButton()
+            }
+        } else {
+            pdf.go(to: page)
+        }
+        applyingViewport = false
+        if saved == nil { scheduleViewportSave() }
+    }
+
+    @objc private func scheduleViewportSave() {
+        if pendingViewport == nil, !applyingViewport { onViewportChanged?() }
     }
 
     func installDockGestures(on header: UIView) {
@@ -184,6 +451,7 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
 
     func closeDockPreview() {
         searchID = UUID()
+        textSearchWork?.cancel()
         ocrOperation?.cancel()
         tapOperation?.cancel()
         setMarkupEditing(false)
@@ -191,20 +459,23 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
 
     func showDiagnosticPage(_ number: Int) {
         loadViewIfNeeded()
-        guard number > 0, let page = pdf.document?.page(at: number - 1) else {
+        guard number > 0, number <= (pdf.document?.pageCount ?? 0) else {
             let alert = UIAlertController(title: "Page unavailable", message: "Check the bookmark against the paired schematic.", preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "OK", style: .default))
             present(alert, animated: true)
             return
         }
-        pdf.go(to: page)
+        showLocation(SchematicLocation(documentID: item.id, pageIndex: number - 1, bounds: nil))
     }
 
     func follow(_ identifier: BoardIdentifier, component: BoardIdentifier?, pin: String?) {
         let context = component.flatMap { component in
             pin.map { PinReference(component: component, net: identifier, name: $0) }
         }
-        guard context != linkedPin || (context == nil && identifier != reference) else { return }
+        let searched = isViewLoaded && !textSearchPanel.isHidden
+        if searched { closeTextSearch() }
+        guard searched || context != linkedPin || (context == nil && identifier != reference) else { return }
+        pendingLocation = nil
         linkedPin = context
         reference = identifier
         fallback = context?.component
@@ -232,6 +503,10 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
         nextButton.isHidden = reference == nil
         let notes = UIBarButtonItem(title: "Notes", style: .plain, target: self, action: #selector(annotate))
         var actions = navigationItem.rightBarButtonItems?.filter { $0.accessibilityLabel == "Close Library" } ?? []
+        let search = UIBarButtonItem(image: UIImage(systemName: "magnifyingglass"), style: .plain,
+                                     target: self, action: #selector(openTextSearch))
+        search.accessibilityLabel = "Find in Schematic"
+        actions.append(search)
         actions.append(notes)
         if #available(iOS 16.0, *) {
             let markup = UIBarButtonItem(image: UIImage(systemName: "pencil.tip.crop.circle"), style: .plain,
@@ -258,12 +533,13 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
     }
 
     @objc private func tapPDF(_ gesture: UITapGestureRecognizer) {
-        guard markupPages?.editing != true, let document = pdf.document,
+        guard textSearchPanel.isHidden, markupPages?.editing != true, let document = pdf.document,
               let page = pdf.page(for: gesture.location(in: pdf), nearest: false) else { return }
         tapOperation?.cancel()
         let location = gesture.location(in: pdf)
         let point = pdf.convert(location, to: page)
         tappedText = nil
+        tappedLocation = nil
         if let text = page.string {
             let index = page.characterIndex(at: point)
             if let label = SchematicText.token(at: index, in: text as NSString),
@@ -295,7 +571,8 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
 
     private func selectPDFLabel(_ hit: ReferenceHit) {
         tappedText = hit.label
-        if onTapLabel?(hit.label) == true {
+        tappedLocation = location(on: hit.page, bounds: hit.bounds)
+        if let tappedLocation, onTapLabel?(hit.label, tappedLocation) == true {
             searchID = UUID()
             ocrOperation?.cancel()
             isSearching = false
@@ -378,7 +655,12 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
     }
 
     @objc private func showOnBoard() {
-        if let label = selectedLabel { onShowOnBoard?(label) }
+        guard let label = selectedLabel else { return }
+        let selection = pdf.currentSelection
+        let selectedLocation = selection?.pages.first.flatMap { page in
+            location(on: page, bounds: selection?.bounds(for: page))
+        }
+        onShowOnBoard?(label, selectedLocation ?? tappedLocation)
     }
 
     private func loadReferences() {
@@ -389,6 +671,7 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
         showHighlights([])
         pdf.clearSelection()
         tappedText = nil
+        tappedLocation = nil
         updateBoardButton()
         matchIndex = 0
         searchID = UUID()
@@ -547,7 +830,12 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
         else { pdf.go(to: match.bounds, on: match.page) }
         pdf.clearSelection()
         tappedText = match.label
+        tappedLocation = location(on: match.page, bounds: match.bounds)
         updateBoardButton()
+        if let identifier = reference, let tappedLocation {
+            onReferenceShown?(CrossReference(identifier: identifier, component: linkedPin?.component.value,
+                                             pin: linkedPin?.name, location: tappedLocation))
+        }
     }
 
     @objc private func previousMatch() {
@@ -609,6 +897,7 @@ final class SchematicViewController: UIViewController, UIGestureRecognizerDelega
     }
 
     @objc private func updatePageLabel() {
+        scheduleViewportSave()
         guard let page = pdf.currentPage, let document = pdf.document else { return }
         pageLabel.text = "Page \(document.index(for: page) + 1) of \(document.pageCount)"
     }

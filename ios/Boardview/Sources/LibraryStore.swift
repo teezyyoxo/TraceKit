@@ -18,6 +18,7 @@ struct LibraryItem: Codable, Identifiable {
     var notes: [LibraryNote]
     var groupName: String? = nil
     var schematicAliases: [SchematicAlias]? = nil
+    var boardFingerprint: String? = nil
 
     var boardGroupName: String {
         groupName ?? (kind == .board ? (name as NSString).deletingPathExtension : name)
@@ -153,6 +154,43 @@ final class LibraryStore {
         return url
     }
 
+    /// Look for the staged board's exact contents, including older library
+    /// entries saved before the manifest contained a fingerprint.
+    func matchingBoard(for file: URL) throws -> LibraryItem? {
+        guard files.fileExists(atPath: root.path) else { return nil }
+        let kind: LibraryItem.Kind = file.hasDirectoryPath ? .boardFolder : .board
+        let entries = try files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil,
+                                                   options: .skipsHiddenFiles)
+            .compactMap { directory -> LibraryItem? in
+                guard let id = UUID(uuidString: directory.lastPathComponent) else { return nil }
+                return try? item(id)
+            }
+            .filter { $0.kind == kind }
+            .sorted {
+                // Earlier duplicate imports can contain the schematic pairing.
+                if ($0.schematicID != nil) != ($1.schematicID != nil) { return $0.schematicID != nil }
+                if $0.importedAt != $1.importedAt { return $0.importedAt < $1.importedAt }
+                return $0.id.uuidString < $1.id.uuidString
+            }
+        guard !entries.isEmpty else { return nil }
+
+        let fingerprint = try DocumentFingerprint.compute(of: file)
+        let fileSize = kind == .board ? try file.resourceValues(forKeys: [.fileSizeKey]).fileSize : nil
+        for var entry in entries {
+            guard let saved = try? asset(entry) else { continue }
+            if let cached = entry.boardFingerprint {
+                if cached == fingerprint { return entry }
+                continue
+            }
+            if let fileSize, (try? saved.resourceValues(forKeys: [.fileSizeKey]).fileSize) != fileSize { continue }
+            guard let savedFingerprint = try? DocumentFingerprint.compute(of: saved) else { continue }
+            entry.boardFingerprint = savedFingerprint
+            try? write(entry, in: directory(entry.id))
+            if savedFingerprint == fingerprint { return entry }
+        }
+        return nil
+    }
+
     func add(name: String, kind: LibraryItem.Kind, id: UUID = UUID(),
              copy: (URL) throws -> Void) throws -> LibraryItem {
         var libraryURL = root
@@ -178,8 +216,9 @@ final class LibraryStore {
             guard pdf.pageCount > 0 else { throw StoreError.invalidPDF }
         }
 
-        let item = LibraryItem(version: 1, id: id, name: name, assetName: assetName, kind: kind,
+        var item = LibraryItem(version: 1, id: id, name: name, assetName: assetName, kind: kind,
                                importedAt: Date(), schematicID: nil, notes: [])
+        if kind.hasBoard { item.boardFingerprint = try? DocumentFingerprint.compute(of: destination) }
         try write(item, in: staged)
         try files.moveItem(at: staged, to: directory(id))
         return item
@@ -234,7 +273,9 @@ final class LibraryStore {
         try files.createDirectory(at: staged, withIntermediateDirectories: false)
         defer { try? files.removeItem(at: staged) }
         let safeName = RecentStore.safeFileName(name)
-        try copy(staged.appendingPathComponent(safeName, isDirectory: kind == .boardFolder))
+        let destination = staged.appendingPathComponent(safeName, isDirectory: kind == .boardFolder)
+        try copy(destination)
+        let fingerprint = try? DocumentFingerprint.compute(of: destination)
 
         let groupDirectory = directory(id)
         let assets = groupDirectory.appendingPathComponent("asset", isDirectory: true)
@@ -245,6 +286,7 @@ final class LibraryStore {
         group.name = name
         group.assetName = safeName
         group.kind = kind
+        group.boardFingerprint = fingerprint
         do {
             try write(group, in: groupDirectory)
         } catch {
@@ -337,6 +379,31 @@ final class LibraryStore {
         encoder.outputFormat = .binary
         let data = try layers.anchors.isEmpty ? encoder.encode(layers.drawings) : encoder.encode(layers)
         try data.write(to: url, options: .atomic)
+    }
+
+    func workspace(for boardID: UUID) throws -> RepairWorkspaceState {
+        let board = try item(boardID)
+        guard board.kind.hasBoard else { return RepairWorkspaceState() }
+        let file = directory(boardID).appendingPathComponent("workspace.json")
+        guard files.fileExists(atPath: file.path) else { return RepairWorkspaceState() }
+        var state = try JSONDecoder().decode(RepairWorkspaceState.self, from: Data(contentsOf: file))
+        state.keepSchematic(availableSchematic(for: board))
+        return state
+    }
+
+    func saveWorkspace(_ state: RepairWorkspaceState, for boardID: UUID) throws {
+        let board = try item(boardID)
+        guard board.kind.hasBoard else { return }
+        var checked = state
+        checked.keepSchematic(availableSchematic(for: board))
+        let file = directory(boardID).appendingPathComponent("workspace.json")
+        try JSONEncoder().encode(checked).write(to: file, options: .atomic)
+    }
+
+    private func availableSchematic(for board: LibraryItem) -> UUID? {
+        guard let id = board.schematicID, let schematic = try? item(id), schematic.kind == .schematic,
+              (try? asset(schematic)) != nil else { return nil }
+        return id
     }
 
     func delete(_ id: UUID) throws {

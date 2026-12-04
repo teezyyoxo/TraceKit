@@ -150,6 +150,8 @@
   var elDropHint = document.getElementById("bv-drophint");
 
   var hasAndroid = (typeof window.Android !== "undefined" && window.Android !== null);
+  var workspace = window.TraceKit;
+  var nativeToolbar = !!(workspace && workspace.nativeToolbar);
 
   function alog(msg) {
     try {
@@ -706,6 +708,8 @@
   window.bv = {
     setAppearance: setAppearance,
     setWorkspaceBoard: setWorkspaceBoard,
+    performToolbarAction: performToolbarAction,
+    restoreBoardViewport: restoreBoardViewport,
     showBoardNote: showBoardNote,
     showDiagnosticPoint: showDiagnosticPoint,
     searchDiagnosticNet: searchDiagnosticNet,
@@ -1286,6 +1290,7 @@
       positionFlyout();
     }
     reportMarkupViewport();
+    reportBoardViewport();
   }
 
   /* ------------------------------------------------------------------ *
@@ -1416,6 +1421,7 @@
     var button = document.getElementById("bv-map-toggle");
     button.classList.toggle("on", visible);
     button.setAttribute("aria-pressed", String(visible));
+    reportToolbarState();
     scheduleRender();
   }
 
@@ -1952,6 +1958,7 @@
     measureMode = !!on;
     measPts = [];
     if (btnMeasure) btnMeasure.classList.toggle("on", measureMode);
+    reportToolbarState();
     updateStatus();
     scheduleRender();
   }
@@ -3337,6 +3344,7 @@
         : (userMirror ? "View mirrored — tap to restore"
                       : "Mirror the view horizontally (BOTTOM auto-mirrors)");
     }
+    reportToolbarState();
   }
 
   /* ------------------------------------------------------------------ *
@@ -3867,7 +3875,7 @@
   };
 
   if (hasRecent) {
-    if (btnRecent) {
+    if (btnRecent && !nativeToolbar) {
       btnRecent.classList.remove("hidden");
       btnRecent.addEventListener("click", openRecentSheet);
     }
@@ -3894,6 +3902,7 @@
 
   function setBoardMarkupEditing(editing) {
     boardMarkupEditing = editing;
+    reportToolbarState();
     scheduleRender();
   }
 
@@ -3918,6 +3927,71 @@
     boardNotes.disabled = !id || !board;
     document.getElementById("bv-diagnostics").disabled = !id || !board;
     document.getElementById("bv-board-markup").disabled = !id || !board;
+    reportToolbarState();
+    scheduleRender();
+  }
+
+  function performToolbarAction(action) {
+    if (!nativeToolbar || !board || !workspaceBoardID) return;
+    var controls = new Map([
+      ["traces", btnTraces], ["fit", btnFit], ["rotateLeft", btnRotL], ["rotateRight", btnRotR],
+      ["measure", btnMeasure], ["mirror", btnMirror], ["flip", btnFlip], ["notes", boardNotes],
+      ["bothSides", document.getElementById("bv-both-sides")],
+      ["map", document.getElementById("bv-map-toggle")],
+      ["diagnostics", document.getElementById("bv-diagnostics")],
+      ["markup", document.getElementById("bv-board-markup")]
+    ]);
+    var control = controls.get(action);
+    if (control) control.click();
+  }
+
+  function reportToolbarState() {
+    if (!nativeToolbar || !board || !workspaceBoardID) return;
+    workspace.toolbarState(workspaceBoardID, {
+      side: showBothSides ? "both" : layerIdx === 1 ? "bottom" : "top",
+      traces: showTraces,
+      measure: measureMode,
+      mirror: isMirrored(),
+      flip: showBothSides && dualSidesRotated,
+      map: overviewVisible,
+      markup: boardMarkupEditing
+    });
+  }
+
+  var workspaceViewportKey;
+  var workspaceViewportTimer;
+
+  function reportBoardViewport() {
+    if (!workspace || !board || !workspaceBoardID || !boardViewport || gestureActive ||
+        boardViewport.right <= boardViewport.left || boardViewport.bottom <= boardViewport.top) return;
+    var focus = boardCenterInWorld();
+    var id = workspaceBoardID;
+    var pose = {x: focus.x, y: focus.y, scale: view.k, rotation: view.rot,
+      side: showBothSides ? lastBoardSide : layerIdx, bothSides: showBothSides,
+      dualRotated: dualSidesRotated, mirrored: userMirror};
+    var key = id + ":" + JSON.stringify(pose);
+    if (workspaceViewportKey === key) return;
+    workspaceViewportKey = key;
+    clearTimeout(workspaceViewportTimer);
+    workspaceViewportTimer = setTimeout(function () {
+      if (id === workspaceBoardID && !gestureActive) workspace.boardViewport(id, pose);
+      else if (id === workspaceBoardID) workspaceViewportKey = null;
+    }, 150);
+  }
+
+  function restoreBoardViewport(id, pose) {
+    if (!pose || !board || id !== workspaceBoardID ||
+        ![pose.x, pose.y, pose.scale, pose.rotation].every(Number.isFinite) ||
+        pose.scale <= 0 || (pose.side !== 0 && pose.side !== 1)) return;
+    // The native shell sends this directly after opening the board.
+    userMirror = pose.mirrored === true;
+    view.rot = pose.rotation;
+    layerIdx = pose.side;
+    dualSidesRotated = pose.dualRotated === true;
+    if (pose.bothSides) setBothSides(true);
+    centerOn(pose.x, pose.y, pose.scale);
+    needRaster = true;
+    updateButtons();
     scheduleRender();
   }
 
@@ -4044,7 +4118,6 @@
     }
   }
 
-  var workspace = window.TraceKit;
   var snapRotation = true;
   var suppressProbe = false;
   function notifySelection(kind, value, component, pin, manual) {
@@ -4095,8 +4168,10 @@
   var tourIndex = -1;
   var tourTarget;
   var tourSteps = [
-    { title: "Orient the board", target: "bv-flip",
-      copy: "Pinch to zoom and drag to pan. Flip switches sides in the single-side view and turns each half 180° in Both Sides." },
+    { title: "Orient the board", target: nativeToolbar ? "bv-canvas" : "bv-flip",
+      copy: nativeToolbar
+        ? "Pinch to zoom and drag to pan. Tap TOP or BOTTOM in the toolbar to flip. Touch and hold it to switch to Both Sides."
+        : "Pinch to zoom and drag to pan. Flip switches sides in the single-side view and turns each half 180° in Both Sides." },
     { title: "Follow a pin", target: "bv-tab-net",
       copy: "R1 pin 2 is on the LED_A net. The Net tab lists every connected pin, its component, and its board side.",
       action: function () {
@@ -4108,7 +4183,7 @@
       } },
     { title: "Follow the same net in the PDF", target: "bv-pdf-references",
       copy: "Tap PDF References to find LED_A in the paired schematic. Tap D1 in the PDF or choose its row in the Net tab to jump to the Bottom side." },
-    { title: "Arrange your workspace", target: "bv-settings",
+    { title: "Arrange your workspace", target: "bv-toolbar",
       copy: "Use Settings to place the inspector, show pin labels, and choose the map size and corner. The practice pair is saved in Library." }
   ];
 
@@ -4142,7 +4217,7 @@
     var guide = document.getElementById("bv-guide");
     var opener;
     function openGuide(e) {
-      opener = e.currentTarget;
+      opener = e ? e.currentTarget : null;
       guide.classList.remove("hidden");
       document.getElementById("bv-guide-close").focus({ preventScroll: true });
     }
@@ -4156,7 +4231,7 @@
     }
     document.getElementById("bv-home-learning").classList.remove("hidden");
     document.getElementById("bv-home-help").addEventListener("click", openGuide);
-    document.getElementById("bv-help").addEventListener("click", openGuide);
+    window.bv.showGuide = openGuide;
     document.getElementById("bv-guide-close").addEventListener("click", closeGuide);
     document.getElementById("bv-practice").addEventListener("click", function () { openPractice(false); });
     document.getElementById("bv-start-tour").addEventListener("click", function () { openPractice(true); });
@@ -4176,6 +4251,7 @@
   }
 
   if (workspace) {
+    if (nativeToolbar) document.documentElement.classList.add("native-toolbar");
     btnLayer.classList.add("hidden");
     btnKeys.classList.add("hidden");
     btnAbout.classList.add("hidden");
@@ -4188,7 +4264,6 @@
       workspace.setOverviewVisible(overviewVisible);
     });
     document.getElementById("bv-workspace").classList.remove("hidden");
-    document.getElementById("bv-settings").classList.remove("hidden");
     setupGuide();
     updateHome();
     var pdfReferences = document.getElementById("bv-pdf-references");
@@ -4203,13 +4278,11 @@
         notifySelection("component", component.ref, null, null, true);
       }
     });
-    document.getElementById("bv-library").addEventListener("click", function () { workspace.openLibrary(); });
     document.getElementById("bv-board-markup").addEventListener("click", function () {
       if (!board || !workspaceBoardID) return;
       reportMarkupViewport();
       workspace.openBoardMarkup(workspaceBoardID);
     });
-    document.getElementById("bv-settings").addEventListener("click", function () { workspace.openSettings(); });
     deviceAppearance.addEventListener("change", applyInterfaceTheme);
     document.getElementById("bv-diagnostics").addEventListener("click", function () {
       if (board && workspaceBoardID) workspace.openDiagnostics(workspaceBoardID);

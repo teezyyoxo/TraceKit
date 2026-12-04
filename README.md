@@ -3,7 +3,7 @@
 > [!NOTE]
 > TraceKit is a fork of [Thermetery Boardview](https://github.com/Thermetery-Technology-LLC/thermetery-boardview) by [Thermetery Technology LLC](https://github.com/Thermetery-Technology-LLC).
 
-TraceKit is an offline boardview and schematic workspace for electronics repair on iPhone and iPad. Version **0.0.3 (build 1)** targets iOS and iPadOS 15.0 or later. Try the included practice files or bring your own.
+TraceKit is an offline boardview and schematic workspace for electronics repair on iPhone and iPad. Version **0.0.4 (build 2)** targets iOS and iPadOS 15.0 or later. Try the included practice files or bring your own.
 
 ## What you can do
 
@@ -31,7 +31,7 @@ Use **Library → Add** to import a board file, board folder, or PDF, or to crea
 | Teboview, Compal and Lenovo | `.tvw` | Automatically identified variant with connector and chip decoding |
 | Allegro Extracta | `.fz` | ASRock zlib and ASUS RC6 with zlib. Encrypted ASUS files require an FZ key. |
 | XZZPCB | `.pcb` | DES-encrypted component and pin records require an XZZ key. |
-| eM-Test Expert ICT | Folder of `.asc` files | Use **Folder** to open the set of format, parts, pins, nails, and nets files. |
+| eM-Test Expert ICT | Folder of `.asc` files | Touch and hold the open-folder icon, then choose **Open Board Folder** to open the set of format, parts, pins, nails, and nets files. |
 | PDF schematic | `.pdf` | Import through **Library**. Cross-probing uses selectable text, on-device OCR, and saved aliases. |
 
 Use **Keys** or the opening prompt to supply a key for an encrypted board. The [Teboview format notes](TVW_FORMAT.md) describe both TVW variants.

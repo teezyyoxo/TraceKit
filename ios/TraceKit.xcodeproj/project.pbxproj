@@ -13,9 +13,12 @@
 		2496067A3A75E9B4F834FA91 /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2421ADD8AFECB926C301B210 /* LibraryStore.swift */; };
 		254708A5E7DF4A3D5C20C5FD /* SchematicViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EA24B6348F8BA455AF2CACC /* SchematicViewController.swift */; };
 		29F88554BA5CD67083EE5A61 /* DiagnosticTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C562DB11D9C3007473709DB2 /* DiagnosticTests.swift */; };
+		2DD7274C08FDFCC84490FE9B /* DocumentFingerprint.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5A5683134B349F1885ABFB8 /* DocumentFingerprint.swift */; };
 		3CFF9FE1CE8C50B9B11CA4B8 /* DiagnosticModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 367BEA9A07CAC9B7C7F7CB26 /* DiagnosticModels.swift */; };
 		4162578B4B5A8176BB66C57D /* AnnotationListViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45F2E5CBBF33663948D6D1E2 /* AnnotationListViewController.swift */; };
 		450A5820E652185D8878EE85 /* PythonRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF57EADEB0E748BCAE9B053E /* PythonRuntime.swift */; };
+		5586CCA8625D19699F39A8DD /* RepairWorkspaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30B5675F835EB340BFDA92FC /* RepairWorkspaceTests.swift */; };
+		68A82EE3C0EF053BF9F35E34 /* WorkspaceBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BC42B7402842153F484A003 /* WorkspaceBar.swift */; };
 		736E3370370605D823E1CCBE /* LicensesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 237BA2CE5C661A463BA61B02 /* LicensesViewController.swift */; };
 		7F0999BE7B64DBE914A016A1 /* ViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CA297F6BDEB5FC84822EECA /* ViewController.swift */; };
 		7F8DBA0EF3A7BC5A3960590B /* LibraryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBE5B43702833B64B3AA764C /* LibraryViewController.swift */; };
@@ -29,10 +32,13 @@
 		B9DB5ACE60B27894ACF07640 /* Python.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 483AD6E219645D427004C0F2 /* Python.xcframework */; };
 		BA948F1205B4822E013BAAFB /* AppearanceViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3888BD7A7378A8871C42F2B /* AppearanceViewController.swift */; };
 		BCA4529CDD4C10F79D5C37E2 /* DiagnosticEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB9FE88B097A4152D5278B3 /* DiagnosticEngine.swift */; };
+		CB13870E33EE1A62D05B0843 /* RepairWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5614FBA29F1B4393C57481ED /* RepairWorkspace.swift */; };
+		CFF76463DF079156376B1CF2 /* LibraryBoardMatchingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0906392D71B2714448A59B7F /* LibraryBoardMatchingTests.swift */; };
 		D076311145D1DA1EB0AED816 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4FB8F30BA7751891C420651 /* AppDelegate.swift */; };
 		DC1E781FC35588B04AE20C44 /* DiagnosticWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA483D1DBD0C439720145633 /* DiagnosticWorkspace.swift */; };
 		E2C9203334492FC2B20BFE76 /* RecentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F94F295192FE5F48DE9934A /* RecentStore.swift */; };
 		F27DF406E42588F2D9789642 /* DiagnosticWorkspaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09733EC94060A1E03BB9BB0E /* DiagnosticWorkspaceTests.swift */; };
+		F9DD33E7761B9AB2B60116A6 /* SchematicSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAB35589CAE2352F57889DA7 /* SchematicSearch.swift */; };
 		FC1390C11B9C1EC784CC6151 /* DiagnosticWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CC434180CCD0FB33B918C11 /* DiagnosticWorkspaceView.swift */; };
 /* End PBXBuildFile section */
 
@@ -68,6 +74,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		0906392D71B2714448A59B7F /* LibraryBoardMatchingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryBoardMatchingTests.swift; sourceTree = "<group>"; };
 		09733EC94060A1E03BB9BB0E /* DiagnosticWorkspaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticWorkspaceTests.swift; sourceTree = "<group>"; };
 		0A0989B190423CE0AE5921A8 /* TraceKit.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TraceKit.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		0EDD6C07EF49BEA3A60BEF0D /* DiagnosticProfiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticProfiles.swift; sourceTree = "<group>"; };
@@ -78,18 +85,23 @@
 		2421ADD8AFECB926C301B210 /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryStore.swift; sourceTree = "<group>"; };
 		28D8526D14DA959CBDC8BC40 /* TraceKit.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = TraceKit.xcconfig; sourceTree = "<group>"; };
 		2EA24B6348F8BA455AF2CACC /* SchematicViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchematicViewController.swift; sourceTree = "<group>"; };
+		30B5675F835EB340BFDA92FC /* RepairWorkspaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepairWorkspaceTests.swift; sourceTree = "<group>"; };
 		367BEA9A07CAC9B7C7F7CB26 /* DiagnosticModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticModels.swift; sourceTree = "<group>"; };
+		3BC42B7402842153F484A003 /* WorkspaceBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceBar.swift; sourceTree = "<group>"; };
 		3E324E47E4F925DF09C8527D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		45F2E5CBBF33663948D6D1E2 /* AnnotationListViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnotationListViewController.swift; sourceTree = "<group>"; };
 		483AD6E219645D427004C0F2 /* Python.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = Python.xcframework; path = vendor/Python.xcframework; sourceTree = "<group>"; };
 		4D4E7675FCC9A1FBD247F92C /* PyShim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PyShim.h; sourceTree = "<group>"; };
+		5614FBA29F1B4393C57481ED /* RepairWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepairWorkspace.swift; sourceTree = "<group>"; };
 		5B9990FB7D8AA3F57215D7CA /* Markup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Markup.swift; sourceTree = "<group>"; };
 		6919FADFA0680F512E8A3B24 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		78CA43BBF17C89F0D2EA5824 /* Boardview-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Boardview-Bridging-Header.h"; sourceTree = "<group>"; };
 		8CA297F6BDEB5FC84822EECA /* ViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewController.swift; sourceTree = "<group>"; };
 		9F94F295192FE5F48DE9934A /* RecentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentStore.swift; sourceTree = "<group>"; };
 		A3888BD7A7378A8871C42F2B /* AppearanceViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceViewController.swift; sourceTree = "<group>"; };
+		A5A5683134B349F1885ABFB8 /* DocumentFingerprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentFingerprint.swift; sourceTree = "<group>"; };
 		B4FB8F30BA7751891C420651 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		BAB35589CAE2352F57889DA7 /* SchematicSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchematicSearch.swift; sourceTree = "<group>"; };
 		BC61748CFA7FD1F472F2DDDB /* DiagnosticStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticStorage.swift; sourceTree = "<group>"; };
 		BCB9FE88B097A4152D5278B3 /* DiagnosticEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticEngine.swift; sourceTree = "<group>"; };
 		C562DB11D9C3007473709DB2 /* DiagnosticTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticTests.swift; sourceTree = "<group>"; };
@@ -122,6 +134,7 @@
 				B4FB8F30BA7751891C420651 /* AppDelegate.swift */,
 				A3888BD7A7378A8871C42F2B /* AppearanceViewController.swift */,
 				78CA43BBF17C89F0D2EA5824 /* Boardview-Bridging-Header.h */,
+				A5A5683134B349F1885ABFB8 /* DocumentFingerprint.swift */,
 				D6BC8450F9092DCB50381F09 /* KeyManagerViewController.swift */,
 				1BDB1B1F0278089A1F7C4B29 /* KeyVault.swift */,
 				2421ADD8AFECB926C301B210 /* LibraryStore.swift */,
@@ -132,8 +145,11 @@
 				4D4E7675FCC9A1FBD247F92C /* PyShim.h */,
 				DF57EADEB0E748BCAE9B053E /* PythonRuntime.swift */,
 				9F94F295192FE5F48DE9934A /* RecentStore.swift */,
+				5614FBA29F1B4393C57481ED /* RepairWorkspace.swift */,
+				BAB35589CAE2352F57889DA7 /* SchematicSearch.swift */,
 				2EA24B6348F8BA455AF2CACC /* SchematicViewController.swift */,
 				8CA297F6BDEB5FC84822EECA /* ViewController.swift */,
+				3BC42B7402842153F484A003 /* WorkspaceBar.swift */,
 				65B3B64A9C9773DDF7C86A8D /* Diagnostics */,
 			);
 			path = Sources;
@@ -143,6 +159,8 @@
 			isa = PBXGroup;
 			children = (
 				C562DB11D9C3007473709DB2 /* DiagnosticTests.swift */,
+				0906392D71B2714448A59B7F /* LibraryBoardMatchingTests.swift */,
+				30B5675F835EB340BFDA92FC /* RepairWorkspaceTests.swift */,
 			);
 			path = Unit;
 			sourceTree = "<group>";
@@ -433,6 +451,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				29F88554BA5CD67083EE5A61 /* DiagnosticTests.swift in Sources */,
+				CFF76463DF079156376B1CF2 /* LibraryBoardMatchingTests.swift in Sources */,
+				5586CCA8625D19699F39A8DD /* RepairWorkspaceTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -449,6 +469,7 @@
 				041167383429F51D9602FB47 /* DiagnosticStorage.swift in Sources */,
 				DC1E781FC35588B04AE20C44 /* DiagnosticWorkspace.swift in Sources */,
 				FC1390C11B9C1EC784CC6151 /* DiagnosticWorkspaceView.swift in Sources */,
+				2DD7274C08FDFCC84490FE9B /* DocumentFingerprint.swift in Sources */,
 				9553523827CCD65B438FFB1A /* KeyManagerViewController.swift in Sources */,
 				B1F0EEB40B4B773D9525AB29 /* KeyVault.swift in Sources */,
 				2496067A3A75E9B4F834FA91 /* LibraryStore.swift in Sources */,
@@ -458,8 +479,11 @@
 				15BAA2B2DD411056EC4896C9 /* PyShim.c in Sources */,
 				450A5820E652185D8878EE85 /* PythonRuntime.swift in Sources */,
 				E2C9203334492FC2B20BFE76 /* RecentStore.swift in Sources */,
+				CB13870E33EE1A62D05B0843 /* RepairWorkspace.swift in Sources */,
+				F9DD33E7761B9AB2B60116A6 /* SchematicSearch.swift in Sources */,
 				254708A5E7DF4A3D5C20C5FD /* SchematicViewController.swift in Sources */,
 				7F0999BE7B64DBE914A016A1 /* ViewController.swift in Sources */,
+				68A82EE3C0EF053BF9F35E34 /* WorkspaceBar.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -536,7 +560,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -549,7 +573,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 0.0.3;
+				MARKETING_VERSION = 0.0.4;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -598,7 +622,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -617,7 +641,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 0.0.3;
+				MARKETING_VERSION = 0.0.4;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

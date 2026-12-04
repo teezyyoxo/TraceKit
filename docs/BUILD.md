@@ -69,7 +69,7 @@ The shared test workflow uses Python 3.12 on Windows and Ubuntu and compiles the
 
 ## Smoke-test a synthetic BRD
 
-For an in-app check, open **Help → Start Tour** on an iPad. Advance to **Follow a pin** and verify that R1 pin 2 highlights `LED_A` on the board. Tap **PDF References** to check the schematic match, then swipe the PDF handle toward the edge to hide it. Select D1 in the **Net** tab to jump to Bottom, then try **Both Sides** with **Traces** enabled. In **Settings**, change the inspector position and map corner, then enable **Pin Labels** and zoom in.
+For an in-app check, open **Help → Start Tour** on an iPad. Advance to **Follow a pin** and verify that R1 pin 2 highlights `LED_A` on the board. Tap **PDF References** to check the schematic match, then swipe the PDF handle toward the edge to hide it. Select D1 in the **Net** tab to jump to Bottom. Touch and hold **BOTTOM ↓** and choose **Show Both Sides**, then turn on **Traces**. In **Settings**, change the inspector position and map corner, then enable **Pin Labels** and zoom in.
 
 Generate the original test board from the repository root with the test environment active.
 
@@ -84,7 +84,7 @@ PY
 
 Place the file in a local Files location and choose it with the app's **Open** button. Search for `U7000`, select its `TEST_RAIL` pin, and confirm the net lists both components. Search for `TEST_RAIL` directly as well. Pan, zoom, fit, switch sides, mirror, and rotate the board. Use an authorized Apple BRD to verify real-world compatibility separately.
 
-## Guided Diagnostics tests
+## iOS workspace tests
 
 Run the shared TraceKit scheme on an installed iPad Simulator.
 
@@ -94,7 +94,7 @@ xcodebuild -workspace TraceKit.xcworkspace -scheme TraceKit \
   -parallel-testing-enabled NO test
 ```
 
-The tests cover locale-aware meter readings, power and hazard gates, rule branching, exact pin resolution, session history, exports, PencilKit coordinate transforms, and resuming a diagnostic session on the practice board. For a physical check, draw on distinct pads on both sides. In **Both Sides**, use **Flip** and verify each stroke stays on its pad. Repeat with pan, zoom, and single-side flips.
+The iOS tests cover the toolbar, PDF search and match navigation, reopening reference history, saved board and schematic views, split resizing, and Guided Diagnostics on the practice board. Run the workspace UI test on an iPhone Simulator to verify the compact Board and Schematic navigation. For a physical check, draw on distinct pads on both sides. Tap **BOTH ↻** and verify each stroke stays on its pad. Repeat with pan, zoom, and single-side flips.
 
 ## Desktop and Android
 

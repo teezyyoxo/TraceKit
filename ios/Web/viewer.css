@@ -239,6 +239,14 @@ html, body {
   gap: 8px;
 }
 
+.native-toolbar #bv-controls { display: none; }
+.native-toolbar #bv-toolbar {
+  padding-top: 0;
+  background: #121630;
+}
+.native-toolbar[data-ui-theme="light"] #bv-toolbar { background: #fffdf5; }
+.native-toolbar[data-ui-theme="workbench"] #bv-toolbar { background: #142728; }
+
 #bv-btnstrip {
   display: flex;
   flex: 1 1 auto;

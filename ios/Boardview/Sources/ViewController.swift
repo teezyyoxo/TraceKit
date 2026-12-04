@@ -16,6 +16,24 @@ final class ViewController: UIViewController {
     private var webBottom: NSLayoutConstraint!
     private var dockConstraints: [NSLayoutConstraint] = []
     private var dockIsSideBySide: Bool?
+    private var schematicWidth: NSLayoutConstraint?
+    private let workspaceDivider = WorkspaceDivider()
+    private lazy var workspaceBar = WorkspaceBar(
+        open: { [weak self] in self?.launchFilePicker(includingFolders: true) },
+        openFolder: { [weak self] in self?.launchFolderPicker() },
+        openLibrary: { [weak self] in self?.openLibrary() },
+        switchPane: { [weak self] in self?.switchWorkspacePane() },
+        openHelp: { [weak self] in self?.openWorkspaceHelp() },
+        openSettings: { [weak self] in self?.openSettings() },
+        perform: { [weak self] action in
+            self?.runJs("window.bv?.performToolbarAction('\(action.rawValue)');")
+        })
+    private var workspaceState = RepairWorkspaceState()
+    private var workspaceReady = false
+    private var schematicSave: DispatchWorkItem?
+    private var usesWideWorkspace: Bool {
+        traitCollection.userInterfaceIdiom != .phone && view.bounds.width >= 760
+    }
     private var schematicDock: UINavigationController?
     private var probeRequest = UUID()
     private var boardMarkup: BoardMarkupOverlay?
@@ -53,6 +71,7 @@ final class ViewController: UIViewController {
     private struct BoardQuery {
         let text: String
         let aliases: [SchematicAlias]
+        var location: SchematicLocation? = nil
     }
 
     /// Open recent (RecentStore.swift; mirrors MainActivity's recentIo):
@@ -92,11 +111,14 @@ final class ViewController: UIViewController {
     (function () {
       function post(m) { try { window.webkit.messageHandlers.bridge.postMessage(m); } catch (e) {} }
       window.TraceKit = {
-        openLibrary: function () { post({cmd: 'openLibrary'}); },
+        nativeToolbar: true,
+        toolbarState: function (boardID, state) { post({cmd: 'toolbarState', boardID: boardID, state: state}); },
         openPractice: function (tour) { post({cmd: 'openPractice', tour: tour}); },
-        openSettings: function () { post({cmd: 'openSettings'}); },
         openBoardMarkup: function (boardID) { post({cmd: 'openBoardMarkup', boardID: boardID}); },
         openDiagnostics: function (boardID) { post({cmd: 'openDiagnostics', boardID: boardID}); },
+        boardViewport: function (boardID, pose) {
+          post({cmd: 'boardViewport', boardID: boardID, pose: pose});
+        },
         markupViewport: function (boardID, side, pose, occlusions) {
           post({cmd: 'markupViewport', boardID: boardID, side: side, pose: pose, occlusions: occlusions});
         },
@@ -203,12 +225,28 @@ final class ViewController: UIViewController {
         }
         #endif
 
+        workspaceBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(workspaceBar)
+        workspaceDivider.translatesAutoresizingMaskIntoConstraints = false
+        workspaceDivider.isHidden = true
+        workspaceDivider.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(resizeSchematic(_:))))
+        workspaceDivider.onAdjust = { [weak self] amount in
+            guard let self else { return }
+            self.setSplitFraction(self.workspaceState.preferredSplitFraction + amount, save: true)
+        }
+        view.addSubview(workspaceDivider)
+        updateWorkspaceBar()
+        NotificationCenter.default.addObserver(self, selector: #selector(captureWorkspaceForBackground),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
         webView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(webView)
+        view.insertSubview(webView, belowSubview: workspaceDivider)
         webTrailing = webView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         webBottom = webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         NSLayoutConstraint.activate([
-            webView.topAnchor.constraint(equalTo: view.topAnchor),
+            workspaceBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            workspaceBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            workspaceBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            webView.topAnchor.constraint(equalTo: workspaceBar.bottomAnchor),
             webBottom,
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webTrailing,
@@ -225,10 +263,11 @@ final class ViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        workspaceBar.setAvailableWidth(view.safeAreaLayoutGuide.layoutFrame.width)
         layoutSchematicDock()
-        if diagnosticDock != nil, view.bounds.width < 760 {
+        if diagnosticDock != nil, !usesWideWorkspace {
             Task { @MainActor [weak self] in
-                guard let self, self.diagnosticDock != nil, self.view.bounds.width < 760,
+                guard let self, self.diagnosticDock != nil, !self.usesWideWorkspace,
                       let workspace = self.diagnosticWorkspace else { return }
                 self.hideDiagnostics()
                 self.presentDiagnostics(workspace)
@@ -256,6 +295,7 @@ final class ViewController: UIViewController {
         overrideUserInterfaceStyle = theme.style
         view.window?.overrideUserInterfaceStyle = theme.style
         view.window?.tintColor = theme.tint
+        workspaceBar.applyTheme(theme)
         setNeedsStatusBarAppearanceUpdate()
     }
 
@@ -409,7 +449,7 @@ final class ViewController: UIViewController {
                 DispatchQueue.main.async { [self] in
                     let format = rememberedKeyFormat(forExtension: ext)
                     let key = format.flatMap { KeyVault.load($0) }
-                    parseBoard(ParseAttempt(
+                    openStagedBoard(ParseAttempt(
                         file: dest, displayName: displayName, key: key,
                         promptsUsed: 0, triedRemembered: format != nil,
                         rememberFormat: nil, origin: source, libraryID: libraryID, saveToLibrary: saveToLibrary,
@@ -494,7 +534,7 @@ final class ViewController: UIViewController {
                         return
                     }
                     // ASC sets are plaintext — no key slot applies.
-                    parseBoard(ParseAttempt(
+                    openStagedBoard(ParseAttempt(
                         file: dest, displayName: dirName, key: nil,
                         promptsUsed: 0, triedRemembered: true, rememberFormat: nil,
                         origin: source, libraryID: libraryID, saveToLibrary: saveToLibrary,
@@ -529,6 +569,19 @@ final class ViewController: UIViewController {
 
     // MARK: - Parse flow (mirrors MainActivity.parseBoard/handleParseResult)
 
+    private func openStagedBoard(_ attempt: ParseAttempt) {
+        // An explicit library selection or destination group takes precedence.
+        guard attempt.libraryID == nil, attempt.targetGroupID == nil else {
+            parseBoard(attempt)
+            return
+        }
+        LibraryStore.shared.perform({ try $0.matchingBoard(for: attempt.file) }) { [weak self] result in
+            var resolved = attempt
+            resolved.libraryID = (try? result.get())?.id
+            self?.parseBoard(resolved)
+        }
+    }
+
     private func parseBoard(_ attempt: ParseAttempt) {
         postStatus("Parsing \(attempt.displayName)…")
         PythonRuntime.shared.call("open_board", [attempt.file.path, attempt.key]) { [weak self] raw in
@@ -555,14 +608,18 @@ final class ViewController: UIViewController {
             hideDiagnostics()
             diagnosticWorkspace = nil
             diagnosticRequest = UUID()
-            closeSchematicDock()
+            closeSchematicDock(rememberVisibility: false)
             removeBoardMarkup()
             currentBoard = opened
+            workspaceBar.updateBoardControls(nil)
+            workspaceState = RepairWorkspaceState()
+            workspaceReady = opened.libraryID == nil
+            updateWorkspaceBar()
             if let libraryID = opened.libraryID { connectBoardMarkup(to: libraryID) }
             tracesInFlight = false
             let boardID = jsQuote(opened.sessionID.uuidString)
             runJs("if (window.bv) { bv.onBoard(\(raw)); bv.setWorkspaceBoard(\(boardID)); }")
-            if attempt.startTour { runJs("window.bv?.startTour();") }
+            restoreWorkspace(for: opened, query: attempt.boardQuery, startTour: attempt.startTour)
             if attempt.saveToLibrary {
                 saveToLibrary(opened, targetGroupID: attempt.targetGroupID) { [weak self] result in
                     guard let self, self.currentBoard?.sessionID == opened.sessionID else { return }
@@ -577,7 +634,6 @@ final class ViewController: UIViewController {
                 libraryScreen?.boardOpened(opened.libraryID)
             }
             postStatus("")
-            if let query = attempt.boardQuery { resolveBoardQuery(query, on: opened) }
             if let origin = attempt.origin {
                 let format = (json["meta"] as? [String: Any])?["format"] as? String ?? ""
                 let name = attempt.displayName
@@ -814,11 +870,13 @@ final class ViewController: UIViewController {
 
     // MARK: - Pickers / secondary screens
 
-    private func launchFilePicker(saveToLibrary: Bool = false, targetGroupID: UUID? = nil, from presenter: UIViewController? = nil) {
+    private func launchFilePicker(saveToLibrary: Bool = false, targetGroupID: UUID? = nil,
+                                  from presenter: UIViewController? = nil, includingFolders: Bool = false) {
         // Android passes MIME */* and lets the parser decide; same here.
         // Opened in place (asCopy: false) so the pick can be bookmarked for
         // Open recent; handleIncomingFile copies it under the security scope.
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: false)
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: includingFolders ? [.item, .folder] : [.item], asCopy: false)
         picker.delegate = self
         picker.allowsMultipleSelection = false
         pickingFolder = false
@@ -873,7 +931,6 @@ extension ViewController {
         diagnosticWorkspace = nil
         guard presentedViewController == nil else { return }
         boardMarkup?.setEditing(false)
-        closeSchematicDock()
         let library = LibraryViewController(canSaveBoard: currentBoard.map { $0.libraryID == nil } ?? false,
                                             theme: appearance.interfaceTheme, activeBoardID: currentBoard?.libraryID)
         libraryScreen = library
@@ -884,8 +941,8 @@ extension ViewController {
                 self?.launchFilePicker(saveToLibrary: true, targetGroupID: groupID, from: presenter)
             }
         }
-        library.onOpenBoard = { [weak self] item, url, query in
-            self?.openLibraryBoard(item, at: url, query: query)
+        library.onOpenBoard = { [weak self] item, url, query, location in
+            self?.openLibraryBoard(item, at: url, query: query, location: location)
         }
         library.onSaveBoard = { [weak self] done in
             guard let self, let board = self.currentBoard else { done(false); return }
@@ -893,17 +950,34 @@ extension ViewController {
                 if case .success = result { done(true) } else { done(false) }
             }
         }
+        library.onPairingChanged = { [weak self] boardID, schematicID in
+            guard let self, self.currentBoard?.libraryID == boardID else { return }
+            self.closeSchematicDock()
+            self.workspaceState.keepSchematic(schematicID)
+            self.persistWorkspace()
+            self.updateWorkspaceBar()
+        }
         library.onDelete = { [weak self] id in
             if self?.currentBoard?.libraryID == id {
+                self?.closeSchematicDock()
                 self?.currentBoard?.libraryID = nil
+                self?.workspaceState.keepSchematic(nil)
                 self?.removeBoardMarkup(resetViewport: false)
+                self?.updateWorkspaceBar()
+            } else if let self, self.workspaceState.schematic?.location.documentID == id ||
+                        self.workspaceState.visibleSchematicID == id ||
+                        self.workspaceState.references.contains(where: { $0.location.documentID == id }) {
+                self.closeSchematicDock()
+                self.workspaceState.keepSchematic(nil)
+                self.persistWorkspace()
+                self.updateWorkspaceBar()
             }
         }
         present(LibraryOverlayViewController(library: library, theme: appearance.interfaceTheme), animated: true)
     }
 
-    private func openLibraryBoard(_ item: LibraryItem, at url: URL, query: String?) {
-        let lookup = query.map { BoardQuery(text: $0, aliases: item.schematicAliases ?? []) }
+    private func openLibraryBoard(_ item: LibraryItem, at url: URL, query: String?, location: SchematicLocation?) {
+        let lookup = query.map { BoardQuery(text: $0, aliases: item.schematicAliases ?? [], location: location) }
         if let lookup, let currentBoard, currentBoard.libraryID == item.id {
             resolveBoardQuery(lookup, on: currentBoard)
             libraryScreen?.boardOpened(item.id)
@@ -915,47 +989,160 @@ extension ViewController {
         }
     }
 
+    private func restoreWorkspace(for opened: OpenBoard, query: BoardQuery?, startTour: Bool) {
+        func revealRequestedContent() {
+            if let query { resolveBoardQuery(query, on: opened) }
+            else if startTour { runJs("window.bv?.startTour();") }
+        }
+        guard let libraryID = opened.libraryID else {
+            revealRequestedContent()
+            return
+        }
+        LibraryStore.shared.perform({ try $0.workspace(for: libraryID) }) { [weak self] result in
+            guard let self, self.currentBoard?.sessionID == opened.sessionID,
+                  self.currentBoard?.libraryID == libraryID else { return }
+            if let saved = try? result.get() {
+                let initialBoard = self.workspaceState.board
+                self.workspaceState = saved
+                self.workspaceState.board = saved.board ?? initialBoard
+                if let camera = saved.board, let payload = self.workspaceJSON(camera) {
+                    let boardID = self.jsQuote(opened.sessionID.uuidString)
+                    self.runJs("window.bv?.restoreBoardViewport(\(boardID), \(payload));")
+                }
+                if query == nil, !startTour, saved.visibleSchematicID != nil {
+                    self.followBoardSelection(nil, component: nil, pin: nil, manual: true, restoring: true)
+                }
+            }
+            self.workspaceReady = true
+            self.updateWorkspaceBar()
+            revealRequestedContent()
+        }
+    }
+
+    private func workspaceJSON<T: Encodable>(_ value: T) -> String? {
+        (try? JSONEncoder().encode(value)).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    private func persistWorkspace() {
+        guard workspaceReady, let boardID = currentBoard?.libraryID else { return }
+        let state = workspaceState
+        LibraryStore.shared.perform({ try $0.saveWorkspace(state, for: boardID) }) { _ in }
+    }
+
+    @objc private func captureWorkspaceForBackground() {
+        if let schematic = schematicDock?.topViewController as? SchematicViewController {
+            saveSchematicViewport(from: schematic)
+        }
+    }
+
+    private func saveSchematicViewport(from schematic: SchematicViewController) {
+        guard let viewport = schematic.viewport, viewport != workspaceState.schematic else { return }
+        workspaceState.schematic = viewport
+        persistWorkspace()
+    }
+
+    private func rememberCrossReference(_ reference: CrossReference) {
+        guard workspaceState.references.first != reference else { return }
+        workspaceState.remember(reference)
+        persistWorkspace()
+        updateWorkspaceBar()
+    }
+
+    private func updateWorkspaceBar() {
+        let menu: UIMenu?
+        if workspaceState.references.isEmpty {
+            menu = nil
+        } else {
+            menu = UIMenu(title: "Reference History", children: workspaceState.references.map { reference in
+                UIMenu(title: "\(reference.label) · Page \(reference.location.pageIndex + 1)", children: [
+                    UIAction(title: "Show on Board", image: UIImage(systemName: "rectangle")) { [weak self] _ in
+                        self?.showReferenceOnBoard(reference)
+                    },
+                    UIAction(title: "Show in Schematic", image: UIImage(systemName: "doc.richtext")) { [weak self] _ in
+                        self?.followBoardSelection(nil, component: nil, pin: nil, manual: true, location: reference.location)
+                    }
+                ])
+            })
+        }
+        workspaceBar.update(board: currentBoard?.name, schematicVisible: schematicDock != nil, historyMenu: menu)
+    }
+
+    private func openWorkspaceHelp() {
+        closeSchematicDock()
+        hideDiagnostics { [weak self] in self?.runJs("window.bv?.showGuide();") }
+    }
+
+    private func switchWorkspacePane() {
+        if schematicDock != nil { closeSchematicDock() }
+        else { followBoardSelection(nil, component: nil, pin: nil, manual: true) }
+    }
+
+    private func showReferenceOnBoard(_ reference: CrossReference) {
+        guard let opened = currentBoard, opened.references.contains(reference.identifier) else { return }
+        if !usesWideWorkspace { closeSchematicDock() }
+        let identifier = reference.identifier
+        if let component = reference.component, let pin = reference.pin,
+           let point = opened.diagnosticIndex.resolve(DiagnosticPin(reference: component, pin: pin, net: identifier.value)) {
+            showBoardNote(LibraryNote.Target(reference: point.reference.reference, pin: point.reference.pin),
+                          sessionID: opened.sessionID)
+        } else {
+            showBoardNote(LibraryNote.Target(reference: identifier.kind == .component ? identifier.value : nil,
+                                            net: identifier.kind == .net ? identifier.value : nil),
+                          sessionID: opened.sessionID)
+        }
+        rememberCrossReference(reference)
+    }
+
     private func resolveBoardQuery(_ query: BoardQuery, on opened: OpenBoard) {
         let matches = opened.references.matches(query.text, aliases: query.aliases)
         func show(_ identifier: BoardIdentifier) {
-            let target = LibraryNote.Target(
-                reference: identifier.kind == .component ? identifier.value : nil,
-                net: identifier.kind == .net ? identifier.value : nil)
-            showBoardNote(target, sessionID: opened.sessionID)
+            guard currentBoard?.sessionID == opened.sessionID else { return }
+            if presentedViewController is LibraryOverlayViewController { libraryScreen?.showRepairWorkspace() }
+            if let location = query.location {
+                showReferenceOnBoard(CrossReference(identifier: identifier, component: nil, pin: nil, location: location))
+            } else {
+                if !usesWideWorkspace { closeSchematicDock() }
+                let target = LibraryNote.Target(reference: identifier.kind == .component ? identifier.value : nil,
+                                                net: identifier.kind == .net ? identifier.value : nil)
+                showBoardNote(target, sessionID: opened.sessionID)
+            }
         }
         switch matches.count {
         case 0:
-            postError("No board component or net matches \(query.text).")
+            let presenter = (presentedViewController is LibraryOverlayViewController) ? libraryScreen?.presenter : nil
+            (presenter ?? self).showWorkspaceError("No board component or net matches \(query.text).")
         case 1:
-            // Queue after onBoard has drawn the new board.
-            DispatchQueue.main.async { [weak self] in
-                guard self?.currentBoard?.sessionID == opened.sessionID else { return }
-                show(matches[0])
-            }
+            show(matches[0])
         default:
             let alert = UIAlertController(title: "Choose a Board Match", message: query.text, preferredStyle: .alert)
             for match in matches {
                 alert.addAction(UIAlertAction(title: match.description, style: .default) { _ in show(match) })
             }
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-            (libraryScreen?.presenter ?? self).present(alert, animated: true)
+            let presenter = (presentedViewController is LibraryOverlayViewController) ? libraryScreen?.presenter : nil
+            (presenter ?? self).present(alert, animated: true)
         }
     }
 
     private func followBoardSelection(_ identifier: BoardIdentifier?, component: String?, pin: String?, manual: Bool,
-                                      diagnosticPage: Int? = nil) {
+                                      diagnosticPage: Int? = nil, location: SchematicLocation? = nil,
+                                      restoring: Bool = false) {
         guard manual || schematicDock != nil else { return }
-        guard let opened = currentBoard, presentedViewController == nil,
+        guard let opened = currentBoard, restoring || presentedViewController == nil,
               identifier.map(opened.references.contains) ?? manual else { return }
         guard let boardID = opened.libraryID else {
-            if manual { showWorkspaceError("Save this board to the library and pair a schematic in its board group.") }
+            if manual && !restoring { showWorkspaceError("Save this board to the library and pair a schematic in its board group.") }
             return
         }
         let fallback = component.map { BoardIdentifier(kind: .component, value: $0) }
             .flatMap { opened.references.contains($0) ? $0 : nil }
-        if let schematic = schematicDock?.topViewController as? SchematicViewController {
-            if let diagnosticPage { schematic.showDiagnosticPage(diagnosticPage) }
+        func navigate(_ schematic: SchematicViewController) {
+            if let location { schematic.showLocation(location) }
+            else if let diagnosticPage { schematic.showDiagnosticPage(diagnosticPage) }
             else if let identifier { schematic.follow(identifier, component: fallback, pin: pin) }
+        }
+        if let schematic = schematicDock?.topViewController as? SchematicViewController {
+            navigate(schematic)
             return
         }
         let request = UUID()
@@ -966,33 +1153,48 @@ extension ViewController {
             let item = try store.item(schematicID)
             return (board, item, try store.asset(item))
         }) { [weak self] result in
-            guard let self, self.probeRequest == request, self.presentedViewController == nil,
+            guard let self, self.probeRequest == request, restoring || self.presentedViewController == nil,
                   self.currentBoard?.sessionID == opened.sessionID else { return }
             guard case .success(let (board, item, source)?) = result else {
-                if manual {
+                if manual && !restoring {
                     let message: String
-                    if case .failure = result {
-                        message = "This board group’s schematic could not be opened."
-                    } else {
-                        message = "Pair a schematic from this board’s group in the library."
-                    }
+                    if case .failure = result { message = "This board group’s schematic could not be opened." }
+                    else { message = "Pair a schematic from this board’s group in the library." }
                     self.showWorkspaceError(message)
                 }
                 return
             }
             self.hideDiagnostics()
+            self.boardMarkup?.setEditing(false)
+            self.workspaceState.keepSchematic(item.id)
             let schematic = SchematicViewController(item: item, source: source, board: board)
             schematic.onDismissDock = { [weak self] in self?.closeSchematicDock() }
-            if let identifier, diagnosticPage == nil { schematic.follow(identifier, component: fallback, pin: pin) }
-            schematic.onTapLabel = { [weak self, weak schematic] label in
+            if identifier == nil, diagnosticPage == nil, location == nil {
+                schematic.restoreViewport(self.workspaceState.schematic)
+            }
+            schematic.onTapLabel = { [weak self, weak schematic] label, location in
                 guard let self, let schematic, self.currentBoard?.sessionID == opened.sessionID,
                       opened.references.matches(label, aliases: schematic.aliases).count == 1 else { return false }
-                self.resolveBoardQuery(BoardQuery(text: label, aliases: schematic.aliases), on: opened)
+                self.resolveBoardQuery(BoardQuery(text: label, aliases: schematic.aliases, location: location), on: opened)
                 return true
             }
-            schematic.onShowOnBoard = { [weak self, weak schematic] label in
+            schematic.onShowOnBoard = { [weak self, weak schematic] label, location in
                 guard let self, let schematic, self.currentBoard?.sessionID == opened.sessionID else { return }
-                self.resolveBoardQuery(BoardQuery(text: label, aliases: schematic.aliases), on: opened)
+                self.resolveBoardQuery(BoardQuery(text: label, aliases: schematic.aliases, location: location), on: opened)
+            }
+            schematic.onReferenceShown = { [weak self, weak schematic] reference in
+                guard let self, let schematic, self.schematicDock?.topViewController === schematic else { return }
+                self.rememberCrossReference(reference)
+            }
+            schematic.onViewportChanged = { [weak self, weak schematic] in
+                guard let self, let schematic else { return }
+                self.schematicSave?.cancel()
+                let pending = DispatchWorkItem { [weak self, weak schematic] in
+                    guard let self, let schematic, self.schematicDock?.topViewController === schematic else { return }
+                    self.saveSchematicViewport(from: schematic)
+                }
+                self.schematicSave = pending
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: pending)
             }
             schematic.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
                 self?.closeSchematicDock()
@@ -1001,60 +1203,107 @@ extension ViewController {
             let dock = UINavigationController(rootViewController: schematic)
             schematic.installDockGestures(on: dock.navigationBar)
             self.schematicDock = dock
+            self.workspaceState.visibleSchematicID = item.id
             self.addChild(dock)
             dock.view.translatesAutoresizingMaskIntoConstraints = false
-            self.view.addSubview(dock.view)
+            self.view.insertSubview(dock.view, belowSubview: self.workspaceDivider)
             self.layoutSchematicDock()
             dock.didMove(toParent: self)
-            if let diagnosticPage { schematic.showDiagnosticPage(diagnosticPage) }
+            navigate(schematic)
             self.view.layoutIfNeeded()
+            self.updateWorkspaceBar()
+            self.persistWorkspace()
         }
     }
 
     private func layoutSchematicDock() {
         guard let dock = schematicDock else { return }
-        let sideBySide = view.bounds.width >= 820
-        guard sideBySide != dockIsSideBySide else { return }
+        let sideBySide = usesWideWorkspace
+        if sideBySide == dockIsSideBySide {
+            refreshSchematicWidth()
+            return
+        }
         dockIsSideBySide = sideBySide
         (dock.topViewController as? SchematicViewController)?.setDockDirection(sideBySide ? .right : .down)
         NSLayoutConstraint.deactivate(dockConstraints + [webTrailing, webBottom])
         let pane = dock.view!
         dockConstraints = [
             pane.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            pane.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            pane.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            pane.topAnchor.constraint(equalTo: workspaceBar.bottomAnchor)
         ]
+        webBottom = webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        workspaceDivider.isHidden = !sideBySide
+        webView.isHidden = !sideBySide
+        boardMarkup?.isHidden = !sideBySide
         if sideBySide {
-            webTrailing = webView.trailingAnchor.constraint(equalTo: pane.leadingAnchor)
-            webBottom = webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            let width = pane.widthAnchor.constraint(equalToConstant: 0)
+            schematicWidth = width
+            refreshSchematicWidth()
+            webTrailing = webView.trailingAnchor.constraint(equalTo: workspaceDivider.leadingAnchor)
             dockConstraints += [
-                pane.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.40),
-                pane.topAnchor.constraint(equalTo: view.topAnchor)
+                width,
+                workspaceDivider.trailingAnchor.constraint(equalTo: pane.leadingAnchor),
+                workspaceDivider.topAnchor.constraint(equalTo: pane.topAnchor),
+                workspaceDivider.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
+                workspaceDivider.widthAnchor.constraint(equalToConstant: 12)
             ]
         } else {
+            schematicWidth = nil
             webTrailing = webView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
-            webBottom = webView.bottomAnchor.constraint(equalTo: pane.topAnchor)
-            dockConstraints += [
-                pane.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                pane.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: 0.48)
-            ]
+            dockConstraints.append(pane.leadingAnchor.constraint(equalTo: view.leadingAnchor))
         }
         NSLayoutConstraint.activate(dockConstraints + [webTrailing, webBottom])
     }
 
-    private func closeSchematicDock() {
+    private func refreshSchematicWidth() {
+        guard let schematicWidth else { return }
+        let available = view.bounds.width - 12
+        let fraction = workspaceState.preferredSplitFraction
+        let width = min(available - 360, max(360, (available * CGFloat(fraction)).rounded()))
+        if schematicWidth.constant != width { schematicWidth.constant = width }
+        workspaceDivider.accessibilityValue = "\(Int((width / available * 100).rounded())) percent"
+    }
+
+    @objc private func resizeSchematic(_ gesture: UIPanGestureRecognizer) {
+        guard let schematicWidth, view.bounds.width > 12 else { return }
+        let delta = gesture.translation(in: view).x
+        gesture.setTranslation(.zero, in: view)
+        let fraction = Double((schematicWidth.constant - delta) / (view.bounds.width - 12))
+        setSplitFraction(fraction, save: gesture.state == .ended || gesture.state == .cancelled)
+    }
+
+    private func setSplitFraction(_ fraction: Double, save: Bool) {
+        workspaceState.splitFraction = min(0.60, max(0.32, fraction))
+        refreshSchematicWidth()
+        if save { persistWorkspace() }
+    }
+
+    private func closeSchematicDock(rememberVisibility: Bool = true) {
         probeRequest = UUID()
         guard let dock = schematicDock else { return }
-        (dock.topViewController as? SchematicViewController)?.closeDockPreview()
+        schematicSave?.cancel()
+        if rememberVisibility { workspaceState.visibleSchematicID = nil }
+        if let schematic = dock.topViewController as? SchematicViewController {
+            saveSchematicViewport(from: schematic)
+            schematic.closeDockPreview()
+        }
+        persistWorkspace()
         NSLayoutConstraint.deactivate(dockConstraints + [webTrailing, webBottom])
         dockConstraints = []
         dock.willMove(toParent: nil)
         dock.view.removeFromSuperview()
         dock.removeFromParent()
         schematicDock = nil
+        schematicWidth = nil
         dockIsSideBySide = nil
+        workspaceDivider.isHidden = true
+        webView.isHidden = false
+        boardMarkup?.isHidden = false
         webTrailing = webView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         webBottom = webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         NSLayoutConstraint.activate([webTrailing, webBottom])
+        updateWorkspaceBar()
     }
 
     private func saveToLibrary(_ board: OpenBoard, targetGroupID: UUID? = nil,
@@ -1077,12 +1326,15 @@ extension ViewController {
             if let targetGroupID {
                 return try store.attachBoard(to: targetGroupID, name: board.name, kind: kind, copy: copy)
             }
+            if let existing = try? store.matchingBoard(for: board.file) { return existing }
             return try store.add(name: board.name, kind: kind, copy: copy)
         }) { [weak self] result in
             guard let self else { return }
             if case .success(let item) = result, self.currentBoard?.sessionID == id {
                 self.currentBoard?.libraryID = item.id
+                self.workspaceReady = true
                 self.connectBoardMarkup(to: item.id)
+                self.persistWorkspace()
             }
             let completions = self.boardSaves.removeValue(forKey: id) ?? []
             for finish in completions { finish(result) }
@@ -1238,9 +1490,9 @@ extension ViewController {
             let (schematicName, schematicID, schematicURL) = (try? documents.get()) ?? (nil, nil, nil)
             self.recentQueue.async { [weak self] in
                 let board = DiagnosticDocument(libraryID: opened.libraryID,
-                                               fingerprint: try? DiagnosticStore.fingerprint(of: opened.file))
+                                               fingerprint: try? DocumentFingerprint.compute(of: opened.file))
                 let pdf = schematicURL.map {
-                    DiagnosticDocument(libraryID: schematicID, fingerprint: try? DiagnosticStore.fingerprint(of: $0))
+                    DiagnosticDocument(libraryID: schematicID, fingerprint: try? DocumentFingerprint.compute(of: $0))
                 }
                 let loaded = Result { (try DiagnosticProfile.load(from: profilesURL), try DiagnosticStore.local.load()) }
                 DispatchQueue.main.async { [weak self] in
@@ -1315,7 +1567,7 @@ extension ViewController {
         boardMarkup?.setEditing(false)
         closeSchematicDock()
         let host = UIHostingController(rootView: DiagnosticWorkspaceView(model: workspace))
-        if view.bounds.width < 760 {
+        if !usesWideWorkspace {
             host.modalPresentationStyle = .pageSheet
             present(host, animated: true)
             host.presentationController?.delegate = self
@@ -1328,7 +1580,7 @@ extension ViewController {
         webTrailing = webView.trailingAnchor.constraint(equalTo: host.view.leadingAnchor)
         diagnosticConstraints = [
             host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            host.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            host.view.topAnchor.constraint(equalTo: workspaceBar.bottomAnchor),
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             host.view.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.40)
         ]
@@ -1396,12 +1648,20 @@ extension ViewController: WKScriptMessageHandler {
               let body = message.body as? [String: Any],
               let cmd = body["cmd"] as? String else { return }
         switch cmd {
-        case "openLibrary":
-            openLibrary()
+        case "toolbarState":
+            if let boardID = body["boardID"] as? String, currentBoard?.sessionID.uuidString == boardID,
+               let state = body["state"] as? [String: Any] {
+                workspaceBar.updateBoardControls(state)
+            }
+        case "boardViewport":
+            if let boardID = body["boardID"] as? String, currentBoard?.sessionID.uuidString == boardID,
+               let pose = body["pose"] as? [String: Any], let viewport = BoardViewport(message: pose),
+               workspaceState.board != viewport {
+                workspaceState.board = viewport
+                persistWorkspace()
+            }
         case "openPractice":
             openPractice(startTour: body["tour"] as? Bool == true)
-        case "openSettings":
-            openSettings()
         case "openDiagnostics":
             if let boardID = body["boardID"] as? String, currentBoard?.sessionID.uuidString == boardID {
                 openDiagnostics()
@@ -1504,7 +1764,11 @@ extension ViewController: UIDocumentPickerDelegate {
         let groupID = pickedGroupID
         savePickedBoard = false
         pickedGroupID = nil
-        if pickingFolder {
+        let scoped = url.startAccessingSecurityScopedResource()
+        let isFolder = pickingFolder || url.hasDirectoryPath ||
+            (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        if scoped { url.stopAccessingSecurityScopedResource() }
+        if isFolder {
             handleIncomingTree(url: url, origin: RecentStore.Origin(
                 kind: RecentStore.kindFolder, sourcePath: path), saveToLibrary: saveToLibrary, targetGroupID: groupID)
         } else {

@@ -150,9 +150,10 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
     private var activeBoardID: UUID?
     private var openingBoardID: UUID?
     var onImportBoard: ((Bool, UUID?, UIViewController) -> Void)?
-    var onOpenBoard: ((LibraryItem, URL, String?) -> Void)?
+    var onOpenBoard: ((LibraryItem, URL, String?, SchematicLocation?) -> Void)?
     var onSaveBoard: ((@escaping (Bool) -> Void) -> Void)?
     var onDelete: ((UUID) -> Void)?
+    var onPairingChanged: ((UUID, UUID?) -> Void)?
 
     init(canSaveBoard: Bool, theme: WorkspaceAppearance.InterfaceTheme, activeBoardID: UUID?) {
         self.canSaveBoard = canSaveBoard
@@ -300,6 +301,8 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
         busy = false
     }
 
+    func showRepairWorkspace() { dismissLibrary() }
+
     private func dismissLibrary() {
         navigationController?.parent?.dismiss(animated: true)
     }
@@ -374,7 +377,8 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
         }
     }
 
-    private func open(_ item: LibraryItem, for board: LibraryItem? = nil, boardQuery: String? = nil) {
+    private func open(_ item: LibraryItem, for board: LibraryItem? = nil, boardQuery: String? = nil,
+                      location: SchematicLocation? = nil) {
         guard !busy else { return }
         if boardQuery == nil, item.kind.hasBoard, item.id == activeBoardID {
             dismissLibrary()
@@ -395,12 +399,14 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
                         self.openingBoardID = entry.id
                         self.busy = true
                     }
-                    onOpenBoard(entry, asset, boardQuery)
+                    onOpenBoard(entry, asset, boardQuery, location)
                 } else {
                     let linkedBoard = board.flatMap { $0.kind.hasBoard ? $0 : nil }
                     let schematic = SchematicViewController(item: entry, source: asset, board: linkedBoard)
                     if let board = linkedBoard {
-                        schematic.onShowOnBoard = { [weak self] query in self?.open(board, boardQuery: query) }
+                        schematic.onShowOnBoard = { [weak self] query, location in
+                            self?.open(board, boardQuery: query, location: location)
+                        }
                     }
                     self.navigationController?.pushViewController(schematic, animated: true)
                 }
@@ -462,7 +468,12 @@ final class LibraryViewController: UITableViewController, UIDocumentPickerDelega
         LibraryStore.shared.perform({ try $0.pair(board: board.id, with: schematic) }) { [weak self] result in
             guard let self else { return }
             self.busy = false
-            if case .failure = result { self.presenter.showWorkspaceError("The schematic pairing could not be saved.") }
+            switch result {
+            case .success:
+                if board.schematicID != schematic { self.onPairingChanged?(board.id, schematic) }
+            case .failure:
+                self.presenter.showWorkspaceError("The schematic pairing could not be saved.")
+            }
             self.refresh()
         }
     }

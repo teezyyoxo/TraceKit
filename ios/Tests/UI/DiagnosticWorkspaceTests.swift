@@ -1,6 +1,11 @@
 import XCTest
 
 final class DiagnosticWorkspaceTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+    }
+
     @MainActor
     func testPracticeBoardDiagnosticSessionResumes() throws {
         let app = XCUIApplication()
@@ -48,13 +53,127 @@ final class DiagnosticWorkspaceTests: XCTestCase {
     }
 
     @MainActor
+    func testSchematicSearchReferenceHistoryAndViewportRestore() throws {
+        let app = XCUIApplication()
+        app.launch()
+        try openPractice(in: app)
+        if app.buttons["Schematic"].firstMatch.exists { tap("Schematic", in: app) }
+        XCTAssertTrue(app.buttons["Close Schematic"].firstMatch.waitForExistence(timeout: 12))
+        if app.frame.width >= 760 {
+            let divider = app.descendants(matching: .any)["Schematic split width"].firstMatch
+            XCTAssertTrue(divider.exists)
+            let before = divider.frame.midX
+            let direction: CGFloat = before > app.frame.width * 0.53 ? -64 : 64
+            let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: direction, dy: 0)))
+            XCTAssertGreaterThan(abs(divider.frame.midX - before), 20)
+        }
+
+        tap("Find in Schematic", in: app)
+        let field = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Find PDF text")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.typeText("GND")
+        XCTAssertTrue(app.staticTexts["1 of 2 · Page 1"].firstMatch.waitForExistence(timeout: 10))
+        tap("Next PDF Match", in: app)
+        XCTAssertTrue(app.staticTexts["2 of 2 · Page 1"].firstMatch.waitForExistence(timeout: 8))
+        tap("Show GND on Board", in: app)
+        let history = app.buttons["Reference History"].firstMatch
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"),
+                                                                       object: history)], timeout: 10), .completed)
+        if app.buttons["Close Schematic"].firstMatch.exists { tap("Close Schematic", in: app) }
+
+        let flipTop = "Flip board. TOP side shown"
+        let flipBottom = "Flip board. BOTTOM side shown"
+        let current = app.buttons[flipTop].firstMatch.exists ? flipTop : flipBottom
+        let restored = current == flipTop ? flipBottom : flipTop
+        tap(current, in: app)
+        XCTAssertTrue(app.buttons[restored].firstMatch.waitForExistence(timeout: 8))
+        tap("Schematic", in: app)
+        XCTAssertTrue(app.buttons["Close Schematic"].firstMatch.waitForExistence(timeout: 10))
+        XCUIDevice.shared.press(.home)
+        app.terminate()
+
+        app.launch()
+        try openPractice(in: app)
+        XCTAssertTrue(app.buttons["Close Schematic"].firstMatch.waitForExistence(timeout: 10))
+        tap("Close Schematic", in: app)
+        XCTAssertTrue(app.buttons[restored].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Reference History"].firstMatch.isEnabled)
+        tap("Reference History", in: app)
+        tap("Net GND · Page 1", in: app)
+        tap("Show in Schematic", in: app)
+        XCTAssertTrue(app.buttons["Close Schematic"].firstMatch.waitForExistence(timeout: 10))
+        tap("Close Schematic", in: app)
+    }
+
+    @MainActor
+    func testUnifiedBoardToolbarOnIPad() throws {
+        let app = XCUIApplication()
+        let device = XCUIDevice.shared
+        device.orientation = .landscapeLeft
+        defer { device.orientation = .portrait }
+        app.launch()
+        guard app.frame.width >= 1_360 else { throw XCTSkip("Requires a 12.9-inch iPad in landscape") }
+        XCTAssertEqual(app.buttons.matching(identifier: "Open Board").count, 1)
+        XCTAssertFalse(app.buttons["Folder"].exists)
+        XCTAssertFalse(app.buttons["Recent"].exists)
+        try openPractice(in: app)
+        if app.buttons["Close Schematic"].firstMatch.exists { tap("Show Board", in: app) }
+
+        let title = app.staticTexts["LED Practice Board"].firstMatch
+        XCTAssertTrue(title.exists)
+        XCTAssertEqual(title.frame.midX, app.frame.midX, accuracy: 1)
+        let schematic = app.buttons["Schematic"].firstMatch
+        let diagram = app.buttons["Traces"].firstMatch
+        let map = app.buttons["Board Overview Map"].firstMatch
+        let settings = app.buttons["Settings"].firstMatch
+        let help = app.buttons["Help"].firstMatch
+        for pair in [(title, schematic), (schematic, diagram), (diagram, map), (map, settings), (settings, help)] {
+            XCTAssertLessThan(pair.0.frame.midX, pair.1.frame.midX)
+            XCTAssertEqual(pair.0.frame.midY, pair.1.frame.midY, accuracy: pair.0 == title ? 10 : 1)
+        }
+
+        let mapWasSelected = map.isSelected
+        map.tap()
+        XCTAssertTrue(mapWasSelected != map.isSelected)
+        map.tap()
+        let first = app.buttons["Flip board. TOP side shown"].firstMatch
+        let second = app.buttons["Flip board. BOTTOM side shown"].firstMatch
+        let both = app.buttons["Rotate both sides 180° in place"].firstMatch
+        if both.exists {
+            both.press(forDuration: 1)
+            tap("Return to Single Side", in: app)
+        }
+        let shown = first.exists ? first : second
+        let flipped = first.exists ? second : first
+        shown.tap()
+        XCTAssertTrue(flipped.waitForExistence(timeout: 8))
+        flipped.press(forDuration: 1)
+        tap("Show Both Sides", in: app)
+        XCTAssertTrue(app.staticTexts["Both Sides"].firstMatch.waitForExistence(timeout: 8))
+        tap("Schematic", in: app)
+        XCTAssertTrue(app.buttons["Close Schematic"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(title.frame.midX, app.frame.midX, accuracy: 1)
+        XCTAssertTrue(app.buttons["Show Board"].firstMatch.isSelected)
+        tap("Show Board", in: app)
+        both.press(forDuration: 1)
+        tap("Return to Single Side", in: app)
+        XCTAssertTrue(flipped.waitForExistence(timeout: 8))
+    }
+
+    @MainActor
     private func openPractice(in app: XCUIApplication) throws {
-        tap("Help", in: app)
-        tap("Open Practice Board", in: app)
+        tap("Library", in: app)
+        let practice = app.staticTexts["LED Practice Board"].firstMatch
+        XCTAssertTrue(practice.waitForExistence(timeout: 15))
+        practice.tap()
         let diagnostics = app.buttons["Diagnostics"].firstMatch
-        XCTAssertTrue(diagnostics.waitForExistence(timeout: 20))
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: diagnostics)
-        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 12), .completed)
+        let schematic = app.buttons["Close Schematic"].firstMatch
+        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            schematic.exists || (diagnostics.exists && diagnostics.isEnabled)
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 25), .completed)
     }
 
     @MainActor
